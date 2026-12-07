@@ -363,8 +363,8 @@ class ROCrateLogsParser(LogsParser):
             # Recurse to verify everything's a file
             pv_filtered_ids = self._filter_file_ids(pv_contained_ids)
 
-            # Filter duplicates while adding
-            file_ids = list(set(file_ids + pv_filtered_ids))
+            # Collect nested file references; deduplicate before returning.
+            file_ids.extend(pv_filtered_ids)
 
         # Removing files based on file extensions
         to_return = []
@@ -377,7 +377,7 @@ class ROCrateLogsParser(LogsParser):
             if not to_ignore:
                 to_return.append(file_id)
 
-        return to_return
+        return list(dict.fromkeys(to_return))
 
     
     def _resolve_nextflow_task_file_path(self, file_id: str) -> Optional[pathlib.Path]:
