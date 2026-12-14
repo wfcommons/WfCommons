@@ -45,8 +45,8 @@ ENV PATH="$PATH:/home/wfcommons/.local/bin/"
 
 USER wfcommons
 WORKDIR /home/wfcommons
-# Making this directory world rwx to facilitate testing
-RUN chmod -R 777 /home/wfcommons
+# Making this directory owner-writable
+RUN chmod -R 755 /home/wfcommons
 
 
 # Install Pixi
