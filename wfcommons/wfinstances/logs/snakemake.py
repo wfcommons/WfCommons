@@ -153,7 +153,11 @@ class SnakemakeLogsParser(LogsParser):
         if not timestamp:
             return None
         try:
-            return datetime.fromisoformat(str(timestamp))
+            dt = datetime.fromisoformat(str(timestamp))
+            # snkmt stores UTC timestamps without timezone information.
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt
         except ValueError:
             self.logger.warning(f"Unable to parse timestamp '{timestamp}'.")
             return None
@@ -195,11 +199,21 @@ class SnakemakeLogsParser(LogsParser):
             self.task_input_files[task_idx] = []
             self.task_output_files[task_idx] = []
 
+    def _get_file_size(self, path: pathlib.Path) -> int:
+        if path.is_dir():
+            return sum(
+                entry.stat().st_size
+                for entry in path.rglob("*")
+                if entry.is_file()
+            )
+        return path.stat().st_size
+
     def _build_file_map(self):
         conn = sqlite3.connect(self.snkmt_db)
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM files")
         rows = cursor.fetchall()
+        seen = set()
         for row in rows:
             file_type = row[2]
             # Skip snakemake's BENCHMARK files (and besides snkmt doesn't deal with them correctly!)
@@ -214,8 +228,17 @@ class SnakemakeLogsParser(LogsParser):
             full_path = full_path.split(" (access:")[0].split(" (cached)")[0].strip()
             if self.path_prefix_rewrite:
                 full_path = full_path.replace(self.path_prefix_rewrite[0], self.path_prefix_rewrite[1])
+
+            # A Snakemake rule may reference the same file through
+            # multiple named inputs or outputs.
+            key = (task_idx, file_type, full_path)
+            if key in seen:
+                continue
+            seen.add(key)
+            
+            # Get the file size
             try:
-                file_size = os.path.getsize(f"{full_path}")
+                file_size = self._get_file_size(pathlib.Path(full_path))
             except OSError:
                 self.logger.warning(f"Unable to determine the size of file {full_path}: assuming zero bytes.")
                 file_size = 0
