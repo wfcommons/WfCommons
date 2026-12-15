@@ -306,7 +306,7 @@ class TestTranslators:
           "bash",
           "taskvine",
           "makeflow",
-           "snakemake",
+          "snakemake",
           "cwl",
           "streamflow",
           "pegasus",
