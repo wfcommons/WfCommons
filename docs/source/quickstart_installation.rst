@@ -2,7 +2,7 @@ Quickstart
 ==========
 
 WfCommons is available on `PyPI <https://pypi.org/project/wfcommons>`_.
-It requires Python 3.11+ and has been tested on Linux and macOS.
+It requires Python 3.11+ and has been tested with Python 3.11 to 3.15 on Linux and macOS.
 
 Installation
 ------------

@@ -17,7 +17,7 @@ Quick links: [Documentation](https://wfcommons.readthedocs.io/en/latest/) · [We
 
 ## Quickstart
 
-WfCommons requires Python 3.11+ and has been tested on Linux and macOS.
+WfCommons requires Python 3.11+ and has been tested with Python 3.11 to 3.15 on Linux and macOS.
 
 ```
 python3 -m venv .venv

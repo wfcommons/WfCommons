@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 #
-# Copyright (c) 2020-2023 The WfCommons Team.
+# Copyright (c) 2021-2026 The WfCommons Team.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -394,13 +394,20 @@ class PegasusLogsParser(LogsParser):
         self.logger.debug('Processing Pegasus DAGMan output file.')
         with open(dagman_file) as f:
             lines = f.readlines()
+            start = ' '.join(lines[0].split()[0:2])
+            end = ' '.join(lines[-1].split()[0:2])
             try:
-                s = datetime.strptime(' '.join(lines[0].split()[0:2]), '%m/%d/%y %H:%M:%S')
-                e = datetime.strptime(' '.join(lines[-1].split()[0:2]), '%m/%d/%y %H:%M:%S')
+                s = datetime.strptime(start, '%m/%d/%y %H:%M:%S')
+                e = datetime.strptime(end, '%m/%d/%y %H:%M:%S')
                 with_year = True
             except ValueError:
-                s = datetime.strptime(' '.join(lines[0].split()[0:2]), '%m/%d %H:%M:%S')
-                e = datetime.strptime(' '.join(lines[-1].split()[0:2]), '%m/%d %H:%M:%S')
+                # Older DAGMan logs have no year. Python 3.15+ refuses to parse a day of the month without
+                # a year, so we add one: 2000 is a leap year, so that 02/29 is a valid date. If the
+                # workflow ran past December 31st, the start date is in the year before.
+                s = datetime.strptime(f'2000/{start}', '%Y/%m/%d %H:%M:%S')
+                e = datetime.strptime(f'2000/{end}', '%Y/%m/%d %H:%M:%S')
+                if e < s:
+                    s = datetime.strptime(f'1999/{start}', '%Y/%m/%d %H:%M:%S')
                 with_year = False
             self.workflow.makespan = (e - s).total_seconds()
 

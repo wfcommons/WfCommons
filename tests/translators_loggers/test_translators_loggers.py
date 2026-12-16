@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 #
-# Copyright (c) 2025-2026 The WfCommons Team.
+# Copyright (c) 2021-2026 The WfCommons Team.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -101,8 +101,12 @@ def _additional_setup_taskvine(container):
    # TODO?: check that the vine_worker is running (so as to abort early)
 
 def _additional_setup_pegasus(container):
-    # Start Condor
+    # Start Condor (condor_master starts all the daemons: images built before Dockerfile.pegasus was fixed also
+    # start a second collector and a second startd, whose jobs would share a cgroup with (and get killed by)
+    # the jobs of the first startd, so these lines are removed from the script first)
     exit_code, output = container.exec_run(cmd=["bash", "-c",
+                                                "sed -i -e '/sudo condor_collector/d' -e '/sudo condor_startd/d' "
+                                                "/home/wfcommons/start_condor.sh && "
                                                 "bash /home/wfcommons/start_condor.sh"],
                                            user="wfcommons",
                                            stdout=True, stderr=True)
@@ -168,7 +172,7 @@ def run_workflow_parsl(container, num_tasks, str_dirpath):
 def run_workflow_nextflow(container, num_tasks, str_dirpath):
     # Run the workflow!
     exit_code, output = container.exec_run(f"nextflow run ./workflow.nf --pwd . -c ./nextflow-wfcommons.config", user="wfcommons", stdout=True, stderr=True)
-    ignored, task_exit_codes = container.exec_run("find . -name .exitcode -exec cat {} \;", user="wfcommons", stdout=True, stderr=True)
+    ignored, task_exit_codes = container.exec_run("find . -name .exitcode -exec cat {} \\;", user="wfcommons", stdout=True, stderr=True)
     # Check sanity
     assert exit_code == 0, output.decode("utf-8", errors="replace")
     assert (task_exit_codes.decode() == num_tasks * "0")

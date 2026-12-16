@@ -12,6 +12,7 @@ import os
 import pathlib
 import subprocess
 import time
+import multiprocessing
 import signal
 import sys
 import argparse
@@ -24,12 +25,17 @@ import shutil
 
 from io import StringIO
 from filelock import FileLock
-from pathos.helpers import mp as multiprocessing
 
 from abc import ABC, abstractmethod
 from typing import List, Optional, IO
 
 int32_max = 2147483647
+
+# The I/O benchmarks give open files to their processes, and the chunks of a file are read (or written) by
+# processes started one after the other: this relies on the processes sharing the file offsets, that is, on
+# the "fork" start method. It is not the default on macOS ("spawn") nor on Linux since Python 3.14 ("forkserver").
+mp_context = multiprocessing.get_context("fork")
+
 this_dir = pathlib.Path(__file__).resolve().parent
 
 
@@ -72,7 +78,7 @@ def log_error(msg: str):
 #######################
 
 class ProcessHandle:
-    def __init__(self, proc: multiprocessing.Process | subprocess.Popen):
+    def __init__(self, proc: multiprocessing.process.BaseProcess | subprocess.Popen):
         self._proc = proc
 
     @property
@@ -83,7 +89,7 @@ class ProcessHandle:
         self._proc.terminate()
 
     def terminate_along_with_children(self):
-        if isinstance(self._proc, multiprocessing.Process):
+        if isinstance(self._proc, multiprocessing.process.BaseProcess):
             self._proc.terminate()
             return
         try:
@@ -105,13 +111,13 @@ class ProcessHandle:
                 pass
 
     def wait(self):
-        if isinstance(self._proc, multiprocessing.Process):
+        if isinstance(self._proc, multiprocessing.process.BaseProcess):
             self._proc.join()
         else:
             self._proc.wait()
 
     def is_alive(self):
-        if isinstance(self._proc, multiprocessing.Process):
+        if isinstance(self._proc, multiprocessing.process.BaseProcess):
             return self._proc.is_alive()
         else:
             return self._proc.poll() is None
@@ -121,7 +127,7 @@ class ProcessHandle:
 
 class Benchmark(ABC):
     @abstractmethod
-    def run(self) -> multiprocessing.Process:
+    def run(self) -> multiprocessing.process.BaseProcess:
         pass
 
 class IOReadBenchmark:
@@ -134,7 +140,7 @@ class IOReadBenchmark:
     def run(self) -> ProcessHandle | None:
         if len(self.to_read) <= 0:
             return None
-        p = multiprocessing.Process(target=self.benchmark_function, args=())
+        p = mp_context.Process(target=self.benchmark_function, args=())
         p.start()
         return ProcessHandle(p)
 
@@ -154,7 +160,7 @@ class IOWriteBenchmark:
     def run(self) -> ProcessHandle | None:
         if len(self.to_write) <= 0:
             return None
-        p = multiprocessing.Process(target=self.benchmark_function, args=())
+        p = mp_context.Process(target=self.benchmark_function, args=())
         p.start()
         return ProcessHandle(p)
 
