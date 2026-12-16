@@ -230,24 +230,57 @@ def run_workflow_cwl(container, num_tasks, str_dirpath):
     assert (output.decode().count("completed success") == 3 + 2 *num_tasks)
 
 def run_workflow_streamflow(container, num_tasks, str_dirpath):
-    # Run the workflow!
-    exit_code, output = container.exec_run(cmd="streamflow run ./streamflow.yml",
-                                           user="wfcommons", stdout=True, stderr=True)
-    # Check sanity
-    assert exit_code == 0, output.decode("utf-8", errors="replace")
-        # 2 extra "COMPLETED Step" ("COMPLETED Step /compile_output_files", "COMPLETED Step /compile_log_files")
-    assert (output.decode().count("COMPLETED Step") == num_tasks + 2)
+    import zipfile
 
-    # Generate RO-Crate now that the workflow has completed (Fails for now)
-    exit_code, output = container.exec_run(cmd="streamflow list",
-                                           user="wfcommons", stdout=True, stderr=True)
-    uuid = output.decode().splitlines()[1].strip().split(" ")[0]
-    exit_code, output = container.exec_run(cmd=f"streamflow prov {uuid}",
-                                           user="wfcommons", stdout=True, stderr=True)
-    exit_code, output = container.exec_run(cmd=f"mkdir RO-Crate",
-                                           user="wfcommons", stdout=True, stderr=True)
-    exit_code, output = container.exec_run(cmd=f"unzip *.zip -d ./RO-Crate",
-                                           user="wfcommons", stdout=True, stderr=True)
+    def run_checked(cmd):
+        exit_code, output = container.exec_run(
+            cmd=cmd,
+            user="wfcommons",
+            stdout=True,
+            stderr=True,
+        )
+        output = output.decode("utf-8", errors="replace")
+        assert exit_code == 0, f"Command failed: {cmd}\n{output}"
+        return output
+
+    # Run the workflow
+    workflow_name = "wfcommons-test"
+
+    output = run_checked([
+        "streamflow", "run",
+        "--name", workflow_name,
+        "./streamflow.yml",
+    ])
+
+    # Two additional steps for compiling output and log files
+    assert output.count("COMPLETED Step") == num_tasks + 2, output
+
+    # Generate the RO-Crate
+    output = run_checked([
+        "streamflow", "prov", workflow_name,
+    ])
+
+    # Locate the provenance archive
+    directory = pathlib.Path(str_dirpath)
+    archives = list(directory.glob("*.zip"))
+
+    assert len(archives) == 1, (
+        f"Expected one provenance archive, found {archives}\n"
+        f"StreamFlow output:\n{output}\n"
+        f"Directory contents: {list(directory.iterdir())}"
+    )
+
+    # Extract the RO-Crate
+    crate_dir = directory / "RO-Crate"
+
+    with zipfile.ZipFile(archives[0]) as archive:
+        archive.extractall(crate_dir)
+
+    # Check that the metadata file exists
+    assert (crate_dir / "ro-crate-metadata.json").is_file(), (
+        f"Missing RO-Crate metadata.\n"
+        f"Extracted files: {list(crate_dir.rglob('*'))}"
+    )
 
 def run_workflow_pegasus(container, num_tasks, str_dirpath):
     # Run the workflow!
