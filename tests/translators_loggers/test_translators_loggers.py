@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 #
-# Copyright (c) 2025-2026 The WfCommons Team.
+# Copyright (c) 2021-2026 The WfCommons Team.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -101,8 +101,12 @@ def _additional_setup_taskvine(container):
    # TODO?: check that the vine_worker is running (so as to abort early)
 
 def _additional_setup_pegasus(container):
-    # Start Condor
+    # Start Condor (condor_master starts all the daemons: images built before Dockerfile.pegasus was fixed also
+    # start a second collector and a second startd, whose jobs would share a cgroup with (and get killed by)
+    # the jobs of the first startd, so these lines are removed from the script first)
     exit_code, output = container.exec_run(cmd=["bash", "-c",
+                                                "sed -i -e '/sudo condor_collector/d' -e '/sudo condor_startd/d' "
+                                                "/home/wfcommons/start_condor.sh && "
                                                 "bash /home/wfcommons/start_condor.sh"],
                                            user="wfcommons",
                                            stdout=True, stderr=True)
@@ -159,16 +163,15 @@ def run_workflow_dask(container, num_tasks, str_dirpath):
 
 def run_workflow_parsl(container, num_tasks, str_dirpath):
     exit_code, output = container.exec_run("python ./parsl_workflow.py", user="wfcommons", stdout=True, stderr=True)
-    ignored, output = container.exec_run(f"cat {str_dirpath}/runinfo/000/parsl.log", user="wfcommons", stdout=True, stderr=True)
     # Check sanity
-    assert exit_code == 0, output.decode("utf-8", errors="replace")
-    assert ("completed" in output.decode())
-    assert (output.decode().count("_complete_task") == num_tasks)
+    output = output.decode("utf-8", errors="replace")
+    assert exit_code == 0, output
+    assert f"Workflow completed successfully: {num_tasks} tasks" in output, output
 
 def run_workflow_nextflow(container, num_tasks, str_dirpath):
     # Run the workflow!
     exit_code, output = container.exec_run(f"nextflow run ./workflow.nf --pwd . -c ./nextflow-wfcommons.config", user="wfcommons", stdout=True, stderr=True)
-    ignored, task_exit_codes = container.exec_run("find . -name .exitcode -exec cat {} \;", user="wfcommons", stdout=True, stderr=True)
+    ignored, task_exit_codes = container.exec_run("find . -name .exitcode -exec cat {} \\;", user="wfcommons", stdout=True, stderr=True)
     # Check sanity
     assert exit_code == 0, output.decode("utf-8", errors="replace")
     assert (task_exit_codes.decode() == num_tasks * "0")
@@ -227,24 +230,57 @@ def run_workflow_cwl(container, num_tasks, str_dirpath):
     assert (output.decode().count("completed success") == 3 + 2 *num_tasks)
 
 def run_workflow_streamflow(container, num_tasks, str_dirpath):
-    # Run the workflow!
-    exit_code, output = container.exec_run(cmd="streamflow run ./streamflow.yml",
-                                           user="wfcommons", stdout=True, stderr=True)
-    # Check sanity
-    assert exit_code == 0, output.decode("utf-8", errors="replace")
-        # 2 extra "COMPLETED Step" ("COMPLETED Step /compile_output_files", "COMPLETED Step /compile_log_files")
-    assert (output.decode().count("COMPLETED Step") == num_tasks + 2)
+    import zipfile
 
-    # Generate RO-Crate now that the workflow has completed (Fails for now)
-    exit_code, output = container.exec_run(cmd="streamflow list",
-                                           user="wfcommons", stdout=True, stderr=True)
-    uuid = output.decode().splitlines()[1].strip().split(" ")[0]
-    exit_code, output = container.exec_run(cmd=f"streamflow prov {uuid}",
-                                           user="wfcommons", stdout=True, stderr=True)
-    exit_code, output = container.exec_run(cmd=f"mkdir RO-Crate",
-                                           user="wfcommons", stdout=True, stderr=True)
-    exit_code, output = container.exec_run(cmd=f"unzip *.zip -d ./RO-Crate",
-                                           user="wfcommons", stdout=True, stderr=True)
+    def run_checked(cmd):
+        exit_code, output = container.exec_run(
+            cmd=cmd,
+            user="wfcommons",
+            stdout=True,
+            stderr=True,
+        )
+        output = output.decode("utf-8", errors="replace")
+        assert exit_code == 0, f"Command failed: {cmd}\n{output}"
+        return output
+
+    # Run the workflow
+    workflow_name = "wfcommons-test"
+
+    output = run_checked([
+        "streamflow", "run",
+        "--name", workflow_name,
+        "./streamflow.yml",
+    ])
+
+    # Two additional steps for compiling output and log files
+    assert output.count("COMPLETED Step") == num_tasks + 2, output
+
+    # Generate the RO-Crate
+    output = run_checked([
+        "streamflow", "prov", workflow_name,
+    ])
+
+    # Locate the provenance archive
+    directory = pathlib.Path(str_dirpath)
+    archives = list(directory.glob("*.zip"))
+
+    assert len(archives) == 1, (
+        f"Expected one provenance archive, found {archives}\n"
+        f"StreamFlow output:\n{output}\n"
+        f"Directory contents: {list(directory.iterdir())}"
+    )
+
+    # Extract the RO-Crate
+    crate_dir = directory / "RO-Crate"
+
+    with zipfile.ZipFile(archives[0]) as archive:
+        archive.extractall(crate_dir)
+
+    # Check that the metadata file exists
+    assert (crate_dir / "ro-crate-metadata.json").is_file(), (
+        f"Missing RO-Crate metadata.\n"
+        f"Extracted files: {list(crate_dir.rglob('*'))}"
+    )
 
 def run_workflow_pegasus(container, num_tasks, str_dirpath):
     # Run the workflow!

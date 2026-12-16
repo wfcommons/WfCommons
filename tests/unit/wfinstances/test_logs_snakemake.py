@@ -13,7 +13,7 @@ import sqlite3
 
 import pytest
 
-from wfcommons.utils import sanitize_wfformat_id, to_rfc3339
+from wfcommons.utils import sanitize_wfformat_id
 from wfcommons.wfinstances.logs import SnakemakeLogsParser
 
 
@@ -72,13 +72,13 @@ class TestSnakemakeLogsParser:
         # the workflow start time comes from the database, and the makespan from the last job end time
         # (the workflow has no end time)
         execution = wf_json["workflow"]["execution"]
-        assert execution["executedAt"] == to_rfc3339("2025-03-01 10:00:00")
+        assert execution["executedAt"] == "2025-03-01T10:00:00+00:00"
         assert execution["makespanInSeconds"] == 61.5
 
         # a job with no end time does not break the parser
         tasks = {t["id"]: t for t in execution["tasks"]}
         assert tasks["split_ID0000001"]["runtimeInSeconds"] == 60.5
-        assert tasks["split_ID0000001"]["executedAt"] == to_rfc3339("2025-03-01 10:00:01")
+        assert tasks["split_ID0000001"]["executedAt"] == "2025-03-01T10:00:01+00:00"
         assert tasks["split_ID0000001"]["coreCount"] == 2
         assert tasks["get_IDs_ID0000002"]["runtimeInSeconds"] == 0.0
-        assert tasks["get_IDs_ID0000002"]["executedAt"] == to_rfc3339("2025-03-01 10:01:02")
+        assert tasks["get_IDs_ID0000002"]["executedAt"] == "2025-03-01T10:01:02+00:00"

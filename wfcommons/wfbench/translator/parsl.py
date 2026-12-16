@@ -165,7 +165,7 @@ class ParslTranslator(Translator):
             "    print(f'Find more details in {task.stdout} and {task.stderr}')",
             "    raise e",
             "else:",
-            "    print('Workflow completed successfully')",
+            "    print(f'Workflow completed successfully: {len(task_arr)} tasks')",
             "finally:",
             "    # Releasing all resources, and shutting down all executors and workers",
             "    parsl.dfk().cleanup()",

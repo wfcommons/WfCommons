@@ -226,7 +226,7 @@ class TestTranslators:
         assert ".wfbench_done" not in (tmp_path / "snakemake/workflow.smk").read_text()
 
         NextflowTranslator(benchmark.workflow).translate(tmp_path / "nextflow")
-        processes = re.findall(r"^process (\S+)\(\)", (tmp_path / "nextflow/modules/tasks_0.nf").read_text(), re.M)
+        processes = re.findall(r"^process (\S+)\s*\{", (tmp_path / "nextflow/modules/tasks_0.nf").read_text(), re.M)
         assert set(processes) == task_ids
         assert {p.name for p in (tmp_path / "nextflow/bin").glob("script_*.sh")} == \
                {f"script_{task_id}.sh" for task_id in task_ids}
@@ -283,7 +283,7 @@ class TestTranslators:
 
         NextflowTranslator(benchmark.workflow).translate(tmp_path / "nextflow")
         module = (tmp_path / "nextflow/modules/tasks_0.nf").read_text()
-        processes = re.findall(r"^process (\S+)\(\)", module, re.M)
+        processes = re.findall(r"^process\s+(\S+)\s*\{", module, re.M)
         assert len(set(processes)) == len(TRICKY_IDS)
         assert all(re.fullmatch(r"[A-Za-z_]\w*", p) for p in processes) and "class" not in processes
         # map entries whose key is not an identifier use the subscript notation

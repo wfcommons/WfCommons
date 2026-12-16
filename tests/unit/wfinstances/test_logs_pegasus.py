@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 #
-# Copyright (c) 2025 The WfCommons Team.
+# Copyright (c) 2021-2026 The WfCommons Team.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -133,6 +133,30 @@ class TestPegasusLogsParser:
         assert machines["worker0.example.org"]["memoryInBytes"] == 16384000 * 1024
         assert machines["worker0.example.org"]["system"] == "linux"
         assert machines["worker1.example.org"]["system"] == "macos"
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("first, last, makespan", [
+        ("11/05 14:45:01", "11/05 14:52:33", 452.0),
+        # a leap day
+        ("02/28 23:59:00", "02/29 00:01:00", 120.0),
+        # the workflow ran past December 31st
+        ("12/31 23:59:30", "01/01 00:00:30", 60.0),
+    ])
+    def test_dagman_output_without_year(self, tmp_path: pathlib.Path, monkeypatch,
+                                        first: str, last: str, makespan: float) -> None:
+        # older DAGMan versions do not log the year (Python 3.15+ refuses to parse such dates as is)
+        _write_submit_dir(tmp_path / "submit")
+        (tmp_path / "submit" / "diamond-0.dag.dagman.out").write_text(
+            f"{first} ** condor_scheduniv_exec.1.0 (CONDOR_DAGMAN) STARTING UP\n"
+            f"{last} **** condor_scheduniv_exec.1.0 (condor_DAGMAN) EXITING WITH STATUS 0\n")
+        monkeypatch.chdir(tmp_path)
+        workflow = PegasusLogsParser(tmp_path / "submit").build_workflow()
+        workflow.generate_json()
+        execution = workflow.workflow_json["workflow"]["execution"]
+
+        assert execution["makespanInSeconds"] == makespan
+        # without a year, the DAGMan start time is not used as the workflow start time
+        assert not execution["executedAt"].startswith(("1999", "2000"))
 
     @pytest.mark.unit
     def test_auxiliary_jobs(self, tmp_path: pathlib.Path, monkeypatch) -> None:

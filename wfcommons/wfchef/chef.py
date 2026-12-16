@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 #
-# Copyright (c) 2021-2025 The WfCommons Team.
+# Copyright (c) 2021-2026 The WfCommons Team.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -181,16 +181,7 @@ def get_recipe(recipe: str) -> Type[WfChefWorkflowRecipe] | None:
     :param recipe: Name of the recipe to load
     :return: Recipe class or None if not found
     """
-    # For Python 3.10+, entry_points() returns a more convenient interface
-    # For Python 3.9, you may need to use entry_points().get('workflow_recipes', [])
-    try:
-        eps = entry_points(group='workflow_recipes')
-    except TypeError:
-        # Python 3.9 compatibility
-        eps = entry_points().get('workflow_recipes', [])
-
-    for entry_point in eps:
-        # In importlib.metadata, entry points have 'name' instead of 'attrs'
+    for entry_point in entry_points(group='workflow_recipes'):
         if entry_point.name == recipe:
             return entry_point.load()
 
@@ -205,13 +196,7 @@ def get_recipes() -> pd.DataFrame:
     """
     rows = []
 
-    try:
-        eps = entry_points(group='workflow_recipes')
-    except TypeError:
-        # Python 3.9 compatibility
-        eps = entry_points().get('workflow_recipes', [])
-
-    for entry_point in eps:
+    for entry_point in entry_points(group='workflow_recipes'):
         try:
             Recipe = entry_point.load()
             # Extract module name from the entry point value

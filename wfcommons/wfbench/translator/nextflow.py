@@ -32,7 +32,8 @@ GROOVY_RESERVED_NAMES = {
     "short", "static", "strictfp", "super", "switch", "synchronized", "this", "threadsafe", "throw",
     "throws", "trait", "transient", "true", "try", "var", "void", "volatile", "while", "yield",
     "Channel", "channel", "file", "files", "include", "params", "process", "pwd", "workflow", "results",
-    "inputs", "flowcept", "printUsage", "validateParams"
+    "inputs", "flowcept", "printUsage", "validateParams", "wfRoot", "wfSimulate",
+    "input", "output", "take", "main", "emit", "script", "stub", "when", "publish",
 }
 
 
@@ -218,20 +219,20 @@ class NextflowTranslator(Translator):
         :rtype: str
         """
         out_files = ", ".join(f"\"{item}\"" for item in self.out_files)
-        return "process flowcept(){\n" \
+        return "process flowcept {\n" \
                "    input:\n" \
-               "    output:\n" \
+               "    val wfRoot\n" \
                "    script:\n" \
                "        \"\"\"\n" \
-               "        ${pwd}/bin/flowcept_agent.py " \
+               "        \"${wfRoot}/bin/flowcept_agent.py\" " \
                f"{self.workflow.name} {self.workflow.workflow_id} '[{out_files}]' \n" \
                "        \"\"\"\n" \
                "}\n\n"
 
     def _generate_task_process(self, task: Task) -> tuple[str, str]:
         function_name = self._sanitize_string(task.task_id)
-        code = f"process {function_name}()" + "{\n"
-        code += "\tstoreDir \"${params.pwd_abs}/data\"\n"
+        code = f"process {function_name} {{\n"
+        code += '\tstoreDir { "${wfRoot}/data" }\n'
 
         # Nextflow infers task dependencies from files: the input/output files include
         # dependency marker files when some dependencies are not expressed by files
@@ -239,15 +240,10 @@ class NextflowTranslator(Translator):
         output_files = self._task_output_files(task)
 
         # Input declaration
-        # has_parents = self._find_parents(task.task_id)
-        # if has_parents:
+        code += "\tinput:\n\tval wfRoot\n\tval wfSimulate\n"
         if len(input_files) > 1:
-            # Fan-in: accept a collected list under a single path alias
-            code += "input:\n"
-            code += "\tpath \"input_files\"\n"
+            code += "\tpath input_files, stageAs: 'input_files*'\n"
         elif len(input_files) == 1:
-            # Single input: one path variable
-            code += "input:\n"
             code += "\tpath input_file\n"
 
         # Output declaration
@@ -259,11 +255,8 @@ class NextflowTranslator(Translator):
 
         # Script
         code += "\tscript:\n"
-        code += "\t\t\"\"\"\n"
-        code += f"\t\t${{params.simulate ? 'sleep 1' : \"bash ${{params.pwd_abs}}/bin/script_{self.script_names[task.task_id]}.sh\"}}\n"
-        # for f in task.output_files:
-        #     code += f"\t\techo -n \"${{params.pwd_abs}}/data/{f.file_id}\"\n"
-        code += "\t\t\"\"\"\n"
+        script = self.script_names[task.task_id]
+        code += f"""\t\twfSimulate ? 'sleep 1' : "bash \\"${{wfRoot}}/bin/script_{script}.sh\\""\n"""
         code += "}\n\n"
         return function_name, code
 
@@ -395,26 +388,26 @@ trace {
                 # fan-in width, avoiding Groovy's "method too long" (64KB) error.
                 deps_file = self._write_deps_file(function_name, input_files)
                 code += (f"\tdef {function_name}_deps = "
-                         f"file(\"${{params.pwd_abs}}/deps/{deps_file.name}\").readLines()\n")
-                code += (f"\tdef {function_name}_input = Channel.empty()"
-                         f".mix(*{function_name}_deps.collect {{ {inputs_var}[it] }})\n")
-                code += f"\tdef {function_name}_output = {function_name}({function_name}_input.collect())\n"
+                         f"file(\"${{wfRoot}}/deps/{deps_file.name}\").readLines()\n")
+                code += (f"\tdef {function_name}_input = {function_name}_deps.inject(channel.empty()) "
+                         f"{{ acc, key -> acc.mix({inputs_var}[key]) }}.collect()\n")
+                code += f"\tdef {function_name}_output = {function_name}(wfRoot, wfSimulate, {function_name}_input)\n"
             else:
                 input_file_id = input_files[0].file_id
-                code += f"\tdef {function_name}_output = {function_name}({self._map_entry(inputs_var, input_file_id)})\n"
+                source = self._map_entry(inputs_var, input_file_id)
+                code += f"\tdef {function_name}_output = {function_name}(wfRoot, wfSimulate, {source})\n"
         elif len(input_files) > 0:
             if len(input_files) > 1:
-                code += f"\tdef {function_name}_input = Channel.of(\n"
+                code += f"\tdef {function_name}_input = channel.of(\n"
                 for f in input_files:
-                    code += f"\t\tfile(params.pwd_abs + '/data/{f.file_id}'),\n"
+                    code += f"\t\tfile(wfRoot + '/data/{f.file_id}'),\n"
                 code += f"\t).collect()\n"
-                code += f"\tdef {function_name}_output = {function_name}({function_name}_input)\n"
             else:
                 f = input_files[0]
-                code += f"\tdef {function_name}_input = Channel.of(file(params.pwd_abs + '/data/{f.file_id}'))\n"
-                code += f"\tdef {function_name}_output = {function_name}({function_name}_input)\n"
+                code += f"\tdef {function_name}_input = channel.of(file(wfRoot + '/data/{f.file_id}'))\n"
+            code += f"\tdef {function_name}_output = {function_name}(wfRoot, wfSimulate, {function_name}_input)\n"
         else:
-            code += f"\tdef {function_name}_output = {function_name}()\n"
+            code += f"\tdef {function_name}_output = {function_name}(wfRoot, wfSimulate)\n"
 
         if has_children:
             output_files = self._task_output_files(task)
@@ -422,7 +415,7 @@ trace {
                 code += f"\t{self._map_entry(results_var, output_files[0].file_id)} = {function_name}_output\n"
             else:
                 for i, f in enumerate(output_files):
-                    code += f"\t{self._map_entry(results_var, f.file_id)} = {function_name}_output.map{{it[{i}]}}\n"
+                    code += f"\t{self._map_entry(results_var, f.file_id)} = {function_name}_output[{i}]\n"
         code += "\n"
 
         return code
@@ -486,9 +479,11 @@ trace {
 
         # Generate the main workflow
         code += "workflow {\n"
+        code += "\tdef wfRoot = validateParams(params.help.toString().toBoolean(), params.pwd)\n"
+        code += "\tdef wfSimulate = params.simulate.toString().toBoolean()\n"
 
         if self.workflow.workflow_id:
-            code += "\tflowcept()\n"
+            code += "\tflowcept(wfRoot)\n"
 
         # Initialize empty channel map
         code += "\t// Initialize empty channel map\n"
@@ -497,7 +492,7 @@ trace {
         # Call each module function in sequence, passing the channel map
         code += "\t// Execute modules in sequence\n"
         for idx in range(len(self.subworkflows)):
-            code += f"\tch_data = run_module_{idx}(ch_data)\n"
+            code += f"\trun_module_{idx}(ch_data, wfRoot, wfSimulate)\n"
 
         code += "}\n"
 
@@ -573,10 +568,7 @@ trace {
 
         Each module file contains:
         - Process definitions (private to the file)
-        - A single exported function that orchestrates those processes
-
-        Using a function instead of a workflow block allows passing Maps of channels
-        between modules without Nextflow channel type casting issues.
+        - A named workflow that adds output channels to the shared file map
 
         :param module_idx: The index of this module.
         :type module_idx: int
@@ -587,10 +579,6 @@ trace {
         """
         code = f"// Module {module_idx} - Tasks file\n"
         code += "// Auto-generated by WfCommons NextflowTranslator\n\n"
-
-        # Define pwd variable from params (modules can't access main workflow variables)
-        code += "// Resolve working directory from params\n"
-        code += "def pwd = params.pwd ? file(params.pwd).toAbsolutePath().toString() : null\n\n"
 
         # Generate process definitions for each task (private to this file)
         for task in tasks:
@@ -604,10 +592,8 @@ trace {
 
     def _generate_module_function(self, module_idx: int, tasks: List[Task]) -> str:
         """
-        Generate a Groovy function that orchestrates a set of tasks.
-
-        Using a function instead of a workflow block allows passing Maps of channels
-        between modules without Nextflow channel type casting issues.
+        Generate a named workflow. Keep the map in the caller and update it
+        during graph construction, since emitting a map wraps it in a channel.
 
         :param module_idx: The index of this module.
         :type module_idx: int
@@ -616,9 +602,8 @@ trace {
         :return: The function code.
         :rtype: str
         """
-        code = f"// Function to execute tasks in module {module_idx}\n"
-        code += f"def run_module_{module_idx}(Map inputs) {{\n"
-        code += "\tdef results = inputs.clone()\n\n"
+        code = f"workflow run_module_{module_idx} {{\n"
+        code += "\ttake:\n\tresults\n\twfRoot\n\twfSimulate\n\n\tmain:\n"
 
         # Call each task's process
         for task in tasks:
@@ -631,7 +616,6 @@ trace {
                 include_comment=True,
             )
 
-        code += "\treturn results\n"
         code += "}\n\n"
 
         return code
