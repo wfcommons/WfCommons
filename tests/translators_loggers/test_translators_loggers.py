@@ -165,9 +165,9 @@ def run_workflow_parsl(container, num_tasks, str_dirpath):
     exit_code, output = container.exec_run("python ./parsl_workflow.py", user="wfcommons", stdout=True, stderr=True)
     ignored, output = container.exec_run(f"cat {str_dirpath}/runinfo/000/parsl.log", user="wfcommons", stdout=True, stderr=True)
     # Check sanity
-    assert exit_code == 0, output.decode("utf-8", errors="replace")
-    assert ("completed" in output.decode())
-    assert (output.decode().count("_complete_task") == num_tasks)
+    output = output.decode("utf-8", errors="replace")
+    assert exit_code == 0, output
+    assert f"Workflow completed successfully: {num_tasks} tasks" in output, output
 
 def run_workflow_nextflow(container, num_tasks, str_dirpath):
     # Run the workflow!
