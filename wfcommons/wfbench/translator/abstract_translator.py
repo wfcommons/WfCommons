@@ -282,7 +282,15 @@ class Translator(ABC):
         bin_folder = output_folder.joinpath("bin")
         bin_folder.mkdir(exist_ok=True)
 
-        shutil.copy(shutil.which("wfbench"), bin_folder)
+        wfbench_path = shutil.which("wfbench")
+        if wfbench_path is None:
+            raise FileNotFoundError(
+                "The 'wfbench' executable was not found in PATH. "
+                "Ensure that WfCommons is installed and that the Python "
+                "scripts directory is in PATH."
+            )
+        shutil.copy(wfbench_path, bin_folder)
+
         # Fix the shebang in wfbench
         with open(bin_folder / "wfbench", "r") as f:
             lines = f.readlines()
