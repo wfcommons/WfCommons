@@ -1,7 +1,6 @@
 params.simulate = false
 params.pwd = null
-params.help = null
-pwd = null
+params.help = false
 
 def printUsage(error_msg, exit_code) {
     def usage_string = """
@@ -15,28 +14,24 @@ Usage: nextflow run workflow.nf --pwd /path/to/directory [--simulate] [--help]
       --simulate    Use a "sleep 1" for all tasks instead of the WfBench benchmark.
 """
     if (error_msg) {
-        def RED = '\u001B[31m'
-        def RESET = '\u001B[0m'
-        System.err.println "${RED}Error: ${RESET}" + error_msg
+        log.error("Error: ${error_msg}")
     }
-    System.err.println usage_string
-    exit exit_code
+    log.info(usage_string)
+    exit(exit_code)
 }
 
-def validateParams() {
-    if (params.help) {
-        printUsage(msg = "", exit_code=0)
+def validateParams(helpRequested, workDirArg) {
+    if (helpRequested) {
+        printUsage("", 0)
     }
-    if (params.pwd == null) {
-        printUsage(msg = "Missing required parameter: --pwd", exit_code=1)
+    if (workDirArg == null) {
+        printUsage("Missing required parameter: --pwd", 1)
     }
-    params.pwd_abs = file(params.pwd).toAbsolutePath().toString()
-    if (!file(params.pwd_abs).exists()) {
-        printUsage(msg = "Directory not found: ${params.pwd_abs}", exit_code=1)
+    def root = file(workDirArg).toAbsolutePath()
+    if (!root.isDirectory()) {
+        printUsage("Directory not found: ${root}", 1)
     }
+    return root.toString()
 }
-
-// Call validation at the start
-validateParams()
 
 # Generated code goes here
