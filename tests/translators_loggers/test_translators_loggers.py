@@ -163,7 +163,6 @@ def run_workflow_dask(container, num_tasks, str_dirpath):
 
 def run_workflow_parsl(container, num_tasks, str_dirpath):
     exit_code, output = container.exec_run("python ./parsl_workflow.py", user="wfcommons", stdout=True, stderr=True)
-    ignored, output = container.exec_run(f"cat {str_dirpath}/runinfo/000/parsl.log", user="wfcommons", stdout=True, stderr=True)
     # Check sanity
     output = output.decode("utf-8", errors="replace")
     assert exit_code == 0, output
