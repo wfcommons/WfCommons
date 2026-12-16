@@ -78,7 +78,7 @@ class TestSnakemakeLogsParser:
         # a job with no end time does not break the parser
         tasks = {t["id"]: t for t in execution["tasks"]}
         assert tasks["split_ID0000001"]["runtimeInSeconds"] == 60.5
-        assert tasks["split_ID0000001"]["executedAt"] == "2025-03-01T10:00:00+00:00"
+        assert tasks["split_ID0000001"]["executedAt"] == "2025-03-01T10:00:01+00:00"
         assert tasks["split_ID0000001"]["coreCount"] == 2
         assert tasks["get_IDs_ID0000002"]["runtimeInSeconds"] == 0.0
-        assert tasks["get_IDs_ID0000002"]["executedAt"] == "2025-03-01T10:00:00+00:00"
+        assert tasks["get_IDs_ID0000002"]["executedAt"] == "2025-03-01T10:01:02+00:00"
