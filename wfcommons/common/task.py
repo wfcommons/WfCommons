@@ -32,8 +32,8 @@ class Task:
     :type name: str
     :param task_id: Task unique ID (e.g., ID0000001).
     :type task_id: str
-    :param runtime: Task runtime in seconds.
-    :type runtime: float
+    :param runtime: Task runtime in seconds, or None for a task with no execution record.
+    :type runtime: Optional[float]
     :param input_files: List of input files used by the task.
     :type input_files: Optional[List[File]]
     :param output_files: List of output files used by the task.
@@ -73,7 +73,7 @@ class Task:
     def __init__(self,
                  name: str,
                  task_id: str,
-                 runtime: float,
+                 runtime: Optional[float],
                  input_files: Optional[List[File]] = None,
                  output_files: Optional[List[File]] = None,
                  cores: float = 1.0,
@@ -98,7 +98,7 @@ class Task:
             __name__) if logger is None else logger
         self.name: str = name
         self.task_id: str = task_id
-        self.runtime: float = runtime
+        self._runtime: Optional[float] = runtime
         self.cores: Optional[float] = cores
         self.category: Optional[str] = category
         self.program: Optional[str] = program
@@ -119,6 +119,20 @@ class Task:
         self.start_time: Optional[str] = executed_at if executed_at else None
         self.logger.debug(
             f"created task {self.task_id}: runtime => {self.runtime} seconds.")
+
+    @property
+    def has_execution(self) -> bool:
+        """Whether this task has a runtime to include in the execution section."""
+        return self._runtime is not None
+
+    @property
+    def runtime(self) -> float:
+        """Keep the numeric fallback for callers that compute with task runtimes."""
+        return self._runtime if self._runtime is not None else 0
+
+    @runtime.setter
+    def runtime(self, value: Optional[float]) -> None:
+        self._runtime = value
 
     def specification_as_dict(self) -> Dict:
         """A JSON representation of the task specification.

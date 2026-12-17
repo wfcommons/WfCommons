@@ -224,7 +224,8 @@ class Workflow(nx.DiGraph):
         for node in self.nodes:
             task: Task = self.nodes[node]["task"]
             task_spec = task.specification_as_dict()
-            execution_tasks.append(task.execution_as_dict())
+            if task.has_execution:
+                execution_tasks.append(task.execution_as_dict())
 
             # manage task dependencies
             if task.task_id in tasks_dependencies:
