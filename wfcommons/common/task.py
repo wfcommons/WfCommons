@@ -149,12 +149,15 @@ class Task:
             'outputFiles': [f.file_id for f in self.output_files]
         }
 
-    def execution_as_dict(self) -> Dict:
+    def execution_as_dict(self) -> Optional[Dict]:
         """A JSON representation of the task execution.
 
-        :return: A JSON object representation of the task.
-        :rtype: Dict
+        :return: The execution record, or None if the task has no runtime.
+        :rtype: Optional[Dict]
         """
+        if not self.has_execution:
+            return None
+
         task_obj = {
             'id': self.task_id,
             'runtimeInSeconds': self.runtime

@@ -195,6 +195,7 @@ class TestInstanceWfFormat:
         assert workflow.tasks["ID0000001"].runtime == workflow.tasks["ID0000002"].runtime == 0
         assert not workflow.tasks["ID0000001"].has_execution
         assert workflow.tasks["ID0000002"].has_execution
+        assert workflow.tasks["ID0000001"].execution_as_dict() is None
         workflow.generate_json()
         assert workflow.workflow_json["workflow"]["execution"]["tasks"] == execution["tasks"]
         SchemaValidator().validate_instance(workflow.workflow_json)
@@ -204,6 +205,22 @@ class TestInstanceWfFormat:
         workflow.generate_json()
         rows = workflow.workflow_json["workflow"]["execution"]["tasks"]
         assert {row["id"]: row["runtimeInSeconds"] for row in rows} == {"ID0000001": 0, "ID0000002": 0}
+
+    @pytest.mark.unit
+    def test_no_execution_rows(self, tmp_path: pathlib.Path) -> None:
+        workflow = _load(_wfformat_example(), tmp_path).workflow
+        for task in workflow.tasks.values():
+            task.runtime = None
+        workflow.generate_json()
+        assert "execution" not in workflow.workflow_json["workflow"]
+        SchemaValidator().validate_instance(workflow.workflow_json)
+
+        workflow.tasks["ID0000002"].runtime = 2.5
+        workflow.generate_json()
+        execution = workflow.workflow_json["workflow"]["execution"]
+        assert [row["id"] for row in execution["tasks"]] == ["ID0000002"]
+        assert execution["metrics"]["sumTaskRuntimesInSeconds"] == 2.5
+        SchemaValidator().validate_instance(workflow.workflow_json)
 
     @pytest.mark.unit
     def test_unused_machine(self, tmp_path: pathlib.Path) -> None:
