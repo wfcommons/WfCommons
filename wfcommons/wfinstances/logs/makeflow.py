@@ -163,7 +163,6 @@ class MakeflowLogsParser(LogsParser):
                     task = Task(name=task_name,
                                 task_id=task_name,
                                 category=prefix,
-                                runtime=0,
                                 program=prefix,
                                 args=args.split(),
                                 cores=1,
@@ -291,7 +290,8 @@ class MakeflowLogsParser(LogsParser):
                                         f'{command}')
                     continue
                 task = self._args_map[command]
-                task.runtime = self._to_seconds(data['wall_time'])
+                wall_time = data.get('wall_time')
+                task.runtime = self._to_seconds(wall_time) if wall_time is not None else None
                 if 'start' in data:
                     start_time = datetime.fromtimestamp(self._to_seconds(data['start']), tz=timezone.utc)
                     task.start_time = start_time.isoformat()
@@ -302,7 +302,7 @@ class MakeflowLogsParser(LogsParser):
                 task.memory = self._to_bytes(data['memory'])
                 task.bytes_read = self._to_bytes(data['bytes_read'])
                 task.bytes_written = self._to_bytes(data['bytes_written'])
-                if task.runtime > 0:
+                if task.runtime is not None and task.runtime > 0:
                     task.avg_cpu = float('%.4f' % (self._to_seconds(data['cpu_time']) / task.runtime * 100))
                 if data.get('host'):
                     if data['host'] not in self._machines:

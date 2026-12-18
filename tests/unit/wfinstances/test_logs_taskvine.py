@@ -81,3 +81,34 @@ class TestTaskVineLogsParser:
         tasks = {t["id"]: t for t in execution["tasks"]}
         assert tasks["Task_ID0000001"]["executedAt"] == "2026-02-01T00:58:22+00:00"
         assert tasks["Task_ID0000001"]["runtimeInSeconds"] == 4.5
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("missing", ["RUNNING", "DONE"])
+    def test_incomplete_timing(self, tmp_path: pathlib.Path, missing: str) -> None:
+        _write_vine_logs(tmp_path)
+        transactions = tmp_path / "transactions"
+        lines = transactions.read_text().splitlines(keepends=True)
+        transactions.write_text("".join(line for line in lines if f"TASK 2 {missing}" not in line))
+        workflow = TaskVineLogsParser(tmp_path).build_workflow("taskvine-test")
+        workflow.generate_json()
+
+        task = workflow.tasks["Task_ID0000002"]
+        assert task.runtime is None
+        assert task.start_time == ("2026-02-01T00:58:32+00:00" if missing == "DONE" else None)
+        spec = {t["id"]: t for t in workflow.workflow_json["workflow"]["specification"]["tasks"]}
+        assert spec[task.task_id]["parents"] == ["Task_ID0000001"]
+        rows = workflow.workflow_json["workflow"]["execution"]["tasks"]
+        assert [t["id"] for t in rows] == ["Task_ID0000001"]
+
+    @pytest.mark.unit
+    def test_no_timing_records(self, tmp_path: pathlib.Path) -> None:
+        _write_vine_logs(tmp_path)
+        # The debug log starts at the first state change, after the command was logged.
+        debug = tmp_path / "debug"
+        debug.write_text("".join(debug.read_text().splitlines(keepends=True)[1:]))
+        (tmp_path / "transactions").write_text("")
+        workflow = TaskVineLogsParser(tmp_path).build_workflow("taskvine-test")
+        workflow.generate_json()
+        assert workflow.has_edge("Task_ID0000001", "Task_ID0000002")
+        assert workflow.tasks["Task_ID0000001"].program is None
+        assert "execution" not in workflow.workflow_json["workflow"]

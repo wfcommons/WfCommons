@@ -138,17 +138,6 @@ class TaskVineLogsParser(LogsParser):
         self._construct_task_runtimes()
         # sys.stderr.write("TASK RUN TIMES: " + str(self.task_runtimes) + "\n")
 
-        # Check whether every known task has a runtime, and if not forget it :(
-        to_remove = []
-        for task_id in self.known_task_ids:
-            if task_id not in self.task_runtimes.keys():
-                self.logger.warning(f"Ignoring task {task_id} because runtime could not be determined.")
-                to_remove.append(task_id)
-        for victim in to_remove:
-            self.known_task_ids.remove(victim)
-
-        # sys.stderr.write(f"Identified {len(self.known_task_ids)} valid tasks\n")
-
         # Construct the input and output file for each task
         self._construct_task_input_output_files()
 
@@ -257,11 +246,10 @@ class TaskVineLogsParser(LogsParser):
                     if int(task_index) in self.known_task_ids:
                         task_end_times[int(task_index)] = int(end_date)
 
-        for task_index in task_start_times:
+        for task_index, start in task_start_times.items():
+            self.task_start_times[task_index] = self._to_datetime(start)
             if task_index in task_end_times:
-                self.task_runtimes[task_index] = (
-                    float(task_end_times[task_index] - task_start_times[task_index]) / 1_000_000.0)
-                self.task_start_times[task_index] = self._to_datetime(task_start_times[task_index])
+                self.task_runtimes[task_index] = (task_end_times[task_index] - start) / 1_000_000.0
 
         # Workflow execution start and makespan (from the manager start/end, or else from the tasks)
         if manager_start_time is None and task_start_times:
@@ -346,13 +334,14 @@ class TaskVineLogsParser(LogsParser):
         task_map = {}
         for task_id in self.known_task_ids:
             task_name = "Task_ID{:07d}".format(task_id)
+            command = self.task_command_lines[task_id].split()
             task = Task(name=task_name,
                         task_id=task_name,
                         task_type=TaskType.COMPUTE,
-                        runtime=self.task_runtimes[task_id],
+                        runtime=self.task_runtimes.get(task_id),
                         executed_at=self.task_start_times.get(task_id),
-                        program=self.task_command_lines[task_id].split()[0],
-                        args=self.task_command_lines[task_id].split()[1:],
+                        program=command[0] if command else None,
+                        args=command[1:],
                         cores=1,
                         input_files=[file_object_map[filename] for filename in self.task_input_files[task_id]],
                         output_files=[file_object_map[filename] for filename in self.task_output_files[task_id]],
@@ -362,9 +351,9 @@ class TaskVineLogsParser(LogsParser):
             # sys.stderr.write(f"Added task {task_name}: {len(self.workflow.tasks)}\n")
 
 
-        # Adding all edges, which is pretty inefficiently done for now, by looking at all pairs of tasks!
-        for task1_id in self.task_runtimes:
-            for task2_id in self.task_runtimes:
+        # Dependencies are known even for tasks with incomplete timing records.
+        for task1_id in task_map:
+            for task2_id in task_map:
                 if task1_id == task2_id:
                     continue
                 task1_output_files = self.task_output_files[task1_id]

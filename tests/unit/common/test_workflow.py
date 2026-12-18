@@ -272,6 +272,9 @@ class TestWorkflow:
         assert(num_tasks == len(instance.workflow.tasks))
         assert(num_tasks == len(instance.workflow.nodes))
         assert(num_dependencies == len(instance.workflow.edges))
+        assert all(task.runtime is None for task in instance.workflow.tasks.values())
+        instance.workflow.generate_json()
+        assert "execution" not in instance.workflow.workflow_json["workflow"]
 
 
 def _build_workflow(tasks: list[tuple[str, str]], dependencies: list[tuple[str, str]], **kwargs) -> Workflow:

@@ -9,7 +9,6 @@
 # (at your option) any later version.
 
 import json
-import logging
 import argparse
 import math
 import sys
@@ -29,7 +28,7 @@ from wfcommons.wfchef.wfchef_abstract_recipe import WfChefWorkflowRecipe
 
 from .duplicate import duplicate, NoMicrostructuresError
 from .find_microstructures import save_microstructures
-from .utils import create_graph
+from .utils import create_graph_from_json_object
 from ..wfinstances.instance import Instance
 from ..wfinstances.instance_analyzer import InstanceAnalyzer
 
@@ -138,40 +137,40 @@ def find_err(workflow: pathlib.Path,
     return df
 
 
-def analyzer_summary(path_to_instances: pathlib.Path) -> Dict:
+def analyzer_summary(path_to_instances: pathlib.Path,
+                     cutoff: Optional[int] = None,
+                     default_runtime: Optional[float] = None) -> Dict:
     """
-    Creates a dataframe with the Root Mean Square Error of the synthetic instances created 
-    based on the correspondent, w.r.t. number of tasks, real-world samples available at 
-    `WfCommons WfInstances from Pegasus WMS GitHub <https://github.com/wfcommons/pegasus-instances> 
-    and from Makeflow WMS GitHub <https://github.com/wfcommons/makeflow-instances>`_
-    repositories.
-
-    :param path_to_instances:
-    :type path_to_instances: pathlib.Path
-
-    :return:
-    :rtype: Dict
+    Pool observations across all instances. Each task type in a graph selected
+    for the recipe needs at least one observed runtime unless default_runtime
+    supplies a value in seconds for every missing runtime.
     """
     analyzer = InstanceAnalyzer()
     task_types = set()
+    required_types = set()
 
     for path in pathlib.Path(path_to_instances).glob("*.json"):
         instance = Instance(input_instance=path)
-        # task statistics are built from execution data, which is optional in WfFormat
-        if "execution" not in instance.instance["workflow"]:
-            logging.getLogger(__name__).warning(f"Skipping instance without execution data: {path}")
-            continue
         analyzer.append_instance(instance)
-        graph = create_graph(path)
-        for node in graph.nodes:
-            task_types.add(graph.nodes[node]["type"])
+        graph = create_graph_from_json_object(instance.instance)
+        types = {data["type"] for node, data in graph.nodes(data=True) if node not in {"SRC", "DST"}}
+        task_types.update(types)
+        # Match save_microstructures(), including its two extra source and sink nodes.
+        if cutoff is None or graph.order() <= cutoff:
+            required_types.update(types)
 
-    if not analyzer.instances:
-        raise ValueError(f"No workflow instance with execution data found in: {path_to_instances}")
+    if not required_types:
+        raise ValueError(f"No graphs selected for recipe creation in {path_to_instances}.")
 
-    stats_dict = analyzer.build_summary(task_types - {"DST", "SRC"}, include_raw_data=False)
-
-    return stats_dict
+    summary = analyzer.build_summary(list(task_types), include_raw_data=False, default_runtime=default_runtime)
+    stats = {name: values for name, values in summary.items() if values["runtime"]["min"] is not None}
+    missing = sorted(required_types - stats.keys())
+    if missing:
+        raise ValueError(
+            f"Cannot create recipe. No runtime observations for task types {', '.join(missing)}. "
+            "Supply measured runtimes or use --default-runtime SECONDS (default_runtime in Python)."
+        )
+    return stats
 
 
 def get_recipe(recipe: str) -> Type[WfChefWorkflowRecipe] | None:
@@ -302,7 +301,8 @@ def create_recipe(path_to_instances: Union[str, pathlib.Path],
                   runs: int = 1,
                   author: str = "Workflow Chef",
                   author_email: str = "workflow@example.com",
-                  package_version: str = "0.1.0"):
+                  package_version: str = "0.1.0",
+                  default_runtime: Optional[float] = None):
     """
     Creates a standalone recipe package for a workflow application.
 
@@ -317,6 +317,8 @@ def create_recipe(path_to_instances: Union[str, pathlib.Path],
     :param author: package author name.
     :param author_email: package author email.
     :param package_version: initial package version.
+    :param default_runtime: Seconds to use for each missing task runtime before
+        fitting distributions. By default, only measured runtimes are used.
     """
     try:
         import tomli_w
@@ -334,7 +336,7 @@ def create_recipe(path_to_instances: Union[str, pathlib.Path],
     if verbose:
         print(f"Analyzing Workflow Statistics")
 
-    stats = analyzer_summary(path_to_instances)
+    stats = analyzer_summary(path_to_instances, cutoff=cutoff, default_runtime=default_runtime)
 
     camelname = wf_name[:1].upper() + wf_name[1:]
 
@@ -545,6 +547,10 @@ def get_parser() -> argparse.ArgumentParser:
         type=int, default=4000,
         help="ignore workflow instances with greater than cutoff number of nodes. default is 4000."
     )
+    create_parser.add_argument(
+        "--default-runtime", type=float, metavar="SECONDS",
+        help="use this non-negative duration for each missing task runtime before fitting distributions"
+    )
     return parser
 
 
@@ -561,7 +567,11 @@ def main():
     elif args.action == uninstall_recipe:
         uninstall_recipe(args.name)
     elif args.action == create_recipe:
-        create_recipe(args.path, args.out, args.name, cutoff=args.cutoff, verbose=True)
+        try:
+            create_recipe(args.path, args.out, args.name, cutoff=args.cutoff, verbose=True,
+                          default_runtime=args.default_runtime)
+        except ValueError as error:
+            parser.error(str(error))
 
         if args.no_install:
             print("Done! To install the package, run: \n")

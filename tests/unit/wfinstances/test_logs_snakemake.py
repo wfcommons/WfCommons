@@ -80,5 +80,19 @@ class TestSnakemakeLogsParser:
         assert tasks["split_ID0000001"]["runtimeInSeconds"] == 60.5
         assert tasks["split_ID0000001"]["executedAt"] == "2025-03-01T10:00:01+00:00"
         assert tasks["split_ID0000001"]["coreCount"] == 2
-        assert tasks["get_IDs_ID0000002"]["runtimeInSeconds"] == 0.0
-        assert tasks["get_IDs_ID0000002"]["executedAt"] == "2025-03-01T10:01:02+00:00"
+        assert "get_IDs_ID0000002" not in tasks
+        incomplete = workflow.tasks["get_IDs_ID0000002"]
+        assert incomplete.runtime is None
+        assert incomplete.start_time == "2025-03-01T10:01:02+00:00"
+
+    @pytest.mark.unit
+    def test_zero_and_invalid_timestamps(self, tmp_path: pathlib.Path) -> None:
+        db = _write_snkmt_db(tmp_path)
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE jobs SET end_time = started_at WHERE id = 1")
+            conn.execute("UPDATE jobs SET end_time = 'invalid' WHERE id = 2")
+        workflow = SnakemakeLogsParser(tmp_path, snkmt_db=db).build_workflow("smk-test")
+        workflow.generate_json()
+        tasks = workflow.workflow_json["workflow"]["execution"]["tasks"]
+        assert [(t["id"], t["runtimeInSeconds"]) for t in tasks] == [("split_ID0000001", 0.0)]
+        assert workflow.tasks["get_IDs_ID0000002"].runtime is None

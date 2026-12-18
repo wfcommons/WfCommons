@@ -18,7 +18,7 @@ import csv
 
 from datetime import datetime, timezone, timedelta
 from logging import Logger
-from typing import List, Optional
+from typing import List, Mapping, Optional
 
 from .abstract_logs_parser import LogsParser
 from ...common.file import File
@@ -48,9 +48,8 @@ class ROCrateLogsParser(LogsParser):
     :type file_extensions_to_ignore: Optional[list[str]]
     :param instruments_to_ignore: Names of instruments that should be ignored in the translation
     :type instruments_to_ignore: Optional[list[str]]
-    :param task_runtimes: A dictionary of task start/end times, keyed by task name (this can be passed
-                          in when the ro-crate-metadata.json file does not record task execution time stamps
-    :type task_runtimes: dict[str, tuple[str, str]
+    :param task_runtimes: Fallback start and end times keyed by task name. The end can be None.
+    :type task_runtimes: Optional[Mapping[str, tuple[str, Optional[str]]]]
     :param file_sizes: A dictionary of file sizes, keyed by file name (this can be passed in when the ro-crate-metadata.json
                           file does not record file sizes)
     """
@@ -65,7 +64,7 @@ class ROCrateLogsParser(LogsParser):
                  steps_to_ignore: Optional[list[str]] = None,
                  file_extensions_to_ignore: Optional[list[str]] = None,
                  instruments_to_ignore: Optional[list[str]] = None,
-                 task_runtimes: Optional[dict[str, tuple[str, str]]] = None,
+                 task_runtimes: Optional[Mapping[str, tuple[str, Optional[str]]]] = None,
                  file_sizes: Optional[dict[str, int]] = None,
                  ) -> None:
         """Create an object of the RO crate parser."""
@@ -91,7 +90,7 @@ class ROCrateLogsParser(LogsParser):
         self.steps_to_ignore : list[str] = steps_to_ignore or []
         self.file_extensions_to_ignore : list[str] = file_extensions_to_ignore or []
         self.instruments_to_ignore : list[str] = instruments_to_ignore or []
-        self.task_runtimes : dict[str, tuple[str, str]] = task_runtimes or {}
+        self.task_runtimes = task_runtimes or {}
         self.file_sizes : dict[str, int] = file_sizes or {}
         self._self_connected_instruments : set[str] = set()
 
@@ -202,9 +201,13 @@ class ROCrateLogsParser(LogsParser):
 
             # Figure out start/end times for the task
             start_time = create_action.get('startTime')
-            end_time = create_action.get('endTime')
-            if not start_time or not end_time:
-                start_time, end_time = self.task_runtimes.get(create_action['name'], (None, None))
+            runtime = self._time_diff(start_time, create_action.get('endTime'))
+            if runtime is None and create_action['name'] in self.task_runtimes:
+                # Use a pair from a single source. Keep a known start even without a duration.
+                trace_start, trace_end = self.task_runtimes[create_action['name']]
+                runtime = self._time_diff(trace_start, trace_end)
+                if runtime is not None or not start_time:
+                    start_time = trace_start
 
             # task_id = self._sanitize_task_id(create_action['name'] + "_" + create_action['@id'])
             # Using this name/id scheme below is WfChef-friendly
@@ -217,7 +220,7 @@ class ROCrateLogsParser(LogsParser):
                         # task_id=create_action['name'],
                         task_id=task_id,
                         task_type=TaskType.COMPUTE,
-                        runtime=self._time_diff(start_time, end_time),
+                        runtime=runtime,
                         executed_at=start_time,
                         input_files=self._get_file_objects(input_files),
                         output_files=self._get_file_objects(output_files),
@@ -321,14 +324,14 @@ class ROCrateLogsParser(LogsParser):
             return []
         return value if isinstance(value, list) else [value]
 
-    def _time_diff(self, start_time, end_time):
+    def _time_diff(self, start_time: Optional[str], end_time: Optional[str]) -> Optional[float]:
         if not start_time or not end_time:
-            return 0.0
+            return None
         try:
             diff = datetime.fromisoformat(end_time) - datetime.fromisoformat(start_time)
         except (ValueError, TypeError) as e:
             self.logger.warning(f"Unable to compute the time difference between {start_time} and {end_time}: {e}")
-            return 0.0
+            return None
         return diff.total_seconds()
 
     def _get_file_objects(self, files):
@@ -450,6 +453,8 @@ class ROCrateLogsParser(LogsParser):
 
 
     def _process_main_workflow(self, main_workflow):
-        self.workflow.makespan = self._time_diff(main_workflow.get('startTime'), main_workflow.get('endTime'))
+        makespan = self._time_diff(main_workflow.get('startTime'), main_workflow.get('endTime'))
+        if makespan is not None:
+            self.workflow.makespan = makespan
         if main_workflow.get('startTime'):
             self.workflow.executed_at = main_workflow['startTime']
