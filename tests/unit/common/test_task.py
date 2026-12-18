@@ -87,5 +87,18 @@ class TestTask:
         assert(task_execution == task.execution_as_dict())
 
     @pytest.mark.unit
+    def test_optional_runtime(self) -> None:
+        task = Task(name=task_name, task_id=task_id)
+        assert task.runtime is None
+        assert task.execution_as_dict() is None
+
+        for runtime in (0, 0.0, 0.000001):
+            task.runtime = runtime
+            assert task.execution_as_dict()["runtimeInSeconds"] == runtime
+
+        task.runtime = None
+        assert task.execution_as_dict() is None
+
+    @pytest.mark.unit
     def test_task_str(self, task: Task) -> None:
         assert(task_id == str(task))

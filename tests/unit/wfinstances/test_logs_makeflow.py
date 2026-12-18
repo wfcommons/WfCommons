@@ -83,3 +83,23 @@ class TestMakeflowLogsParser:
         # machines are emitted (once)
         assert tasks["g___ID0000001"]["machines"] == ["worker0"]
         assert wf_json["workflow"]["execution"]["machines"] == [{"nodeName": "worker0", "cpu": {"coreCount": 8}}]
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("missing", ["summary", "wall_time"])
+    def test_missing_runtime(self, tmp_path: pathlib.Path, missing: str) -> None:
+        _write_makeflow_run(tmp_path)
+        summary = tmp_path / "monitor/resource-rule-0.summary"
+        if missing == "summary":
+            summary.unlink()
+        else:
+            data = json.loads(summary.read_text())
+            del data["wall_time"]
+            summary.write_text(json.dumps(data))
+
+        workflow = MakeflowLogsParser(tmp_path, tmp_path / "monitor").build_workflow("makeflow-test")
+        workflow.generate_json()
+        task = workflow.tasks["g___ID0000001"]
+        assert task.runtime is None and task.avg_cpu is None
+        assert workflow.has_edge(task.task_id, "wfbench_ID0000002")
+        rows = workflow.workflow_json["workflow"]["execution"]["tasks"]
+        assert [(t["id"], t["runtimeInSeconds"]) for t in rows] == [("wfbench_ID0000002", 0.0)]

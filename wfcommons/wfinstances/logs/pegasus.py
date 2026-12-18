@@ -185,7 +185,6 @@ class PegasusLogsParser(LogsParser):
                             task_id=task_name,
                             category=j['name'],
                             task_type=TaskType.COMPUTE,
-                            runtime=0,
                             args=args,
                             cores=self._get_job_cores(j),
                             input_files=input_files,
@@ -339,7 +338,6 @@ class PegasusLogsParser(LogsParser):
                                 name=task_name,
                                 task_id=task_name,
                                 task_type=TaskType.AUXILIARY,
-                                runtime=0,
                                 args=[],
                                 cores=1,
                                 input_files=[],
@@ -450,7 +448,7 @@ class PegasusLogsParser(LogsParser):
         """
         output_list = self._fetch_all_files('out.*', task.name)
         if len(output_list) == 0:
-            self.logger.warning('Job has no kickstart record. Skipping it.')
+            self.logger.warning(f'Job {task.name} has no kickstart record. Its runtime is unknown.')
             if task.name.lower().startswith(('stage_', 'create_dir', 'cleanup', 'clean_up', 'register_')):
                 task.type = TaskType.AUXILIARY
             return
@@ -527,7 +525,8 @@ class PegasusLogsParser(LogsParser):
             task.type = TaskType.AUXILIARY
 
         mainjob = data['mainjob']
-        task.runtime = float(mainjob['duration'])
+        duration = mainjob.get('duration')
+        task.runtime = float(duration) if duration is not None else None
 
         # task start time
         start_time = mainjob.get('start', data.get('start'))
@@ -539,9 +538,10 @@ class PegasusLogsParser(LogsParser):
 
         # kickstart reports the maximum resident set size in KB
         task.memory = int(mainjob['usage']['maxrss']) * 1024
-        total_time = float(mainjob['usage']['utime']) + float(mainjob['usage']['stime'])
-        if total_time > 0 and task.runtime > 0:
-            task.avg_cpu = float('%.4f' % (100 * (total_time / task.runtime)))
+        if task.runtime is not None and task.runtime > 0:
+            total_time = float(mainjob['usage']['utime']) + float(mainjob['usage']['stime'])
+            if total_time > 0:
+                task.avg_cpu = float('%.4f' % (100 * (total_time / task.runtime)))
 
         bytes_read = 0
         bytes_written = 0

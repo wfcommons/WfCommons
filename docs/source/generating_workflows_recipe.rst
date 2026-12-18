@@ -50,6 +50,12 @@ workflows, WfChef outputs a generator that can produce realistic synthetic
 workflow instances with an arbitrary number of tasks (see
 :ref:`generating-workflows-label`).
 
+By default, WfChef pools recorded runtimes across all input files and skips
+missing values. Each task type in the selected graphs needs at least one
+recorded runtime somewhere in the collection. Zero counts as an observation.
+If any types lack observations, WfChef lists them in an error before writing
+the recipe.
+
 Recipes are created with the :code:`wfchef` command-line tool, which is
 installed with the package. The example below creates a recipe for the
 Epigenomics application from a folder of real instances in
@@ -59,6 +65,19 @@ Epigenomics application from a folder of real instances in
 
     $ wfchef create /path/to/real/instances -o ./epigenomics -v --name Epigenomics
 
+To assume 2.5 seconds for every task with a missing runtime, use
+:code:`--default-runtime` when creating the recipe.
+
+.. code-block:: bash
+
+    $ wfchef create ./instances -o ./recipe --name Example --default-runtime 2.5
+
+In Python, pass :code:`default_runtime=2.5` to
+:func:`~wfcommons.wfchef.chef.create_recipe`. WfChef leaves recorded values
+and input files unchanged. For a task type with some measurements, each
+missing task contributes one extra sample of 2.5 seconds to the fit. For a
+type with no measurements, the recipe uses a constant runtime of 2.5 seconds.
+
 The following flags can be used with this command:
 
 - :code:`-o` or :code:`--out` (required): name of the directory to be created
@@ -67,6 +86,8 @@ The following flags can be used with this command:
   format used is *ApplicationName*.
 - :code:`-v` or :code:`--verbose`: if set, activates status messages.
 - :code:`--no-install`: if set, does not install the recipe automatically.
+- :code:`--default-runtime SECONDS` accepts a finite, non-negative duration,
+  including zero and fractional seconds, for each missing runtime.
 - :code:`-r` or :code:`--runs`: number of runs used to compute the mean RMSE
   of the fitted models (default: 1).
 - :code:`-c` or :code:`--cutoff`: only consider real instances with at most

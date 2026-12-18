@@ -86,14 +86,17 @@ class WorkflowBenchmark:
             save_dir: pathlib.Path,
             workflow: Workflow,
             percent_cpu: Union[float, Dict[str, float]] = 0.6,
-            cpu_work: Union[int, Dict[str, int]] = None,
-            gpu_work: Union[int, Dict[str, int]] = None,
+            cpu_work: Optional[Union[int, Dict[str, int]]] = None,
+            gpu_work: Optional[Union[int, Dict[str, int]]] = None,
             num_chunks: Optional[int] = 10,
             time: Optional[int] = None,
             mem: Optional[float] = None,
             lock_files_folder: Optional[pathlib.Path] = None,
             rundir: Optional[pathlib.Path] = None) -> pathlib.Path:
-        """Create a workflow benchmark from a synthetic workflow
+        """Create a workflow benchmark from a synthetic workflow.
+
+        Use the supplied work and resource settings unscaled for tasks without runtimes.
+        If CPU work is omitted, only tasks with a positive runtime can infer it.
 
         :param save_dir: Folder to generate the workflow benchmark JSON instance and input data files.
         :type save_dir: pathlib.Path
@@ -101,10 +104,10 @@ class WorkflowBenchmark:
         :type workflow: Workflow
         :param percent_cpu: The maximum percentage of CPU threads.
         :type percent_cpu: Union[float, Dict[str, float]]
-        :param cpu_work: Maximum CPU work per workflow task.
-        :type cpu_work: Union[int, Dict[str, int]]
+        :param cpu_work: Maximum CPU work per task. If omitted, use one unit per millisecond of runtime.
+        :type cpu_work: Optional[Union[int, Dict[str, int]]]
         :param gpu_work: Maximum GPU work per workflow task.
-        :type gpu_work: Union[int, Dict[str, int]]
+        :type gpu_work: Optional[Union[int, Dict[str, int]]]
         :param num_chunks: Number of chunks for pipelining I/O and computation for each task execution.
         :type num_chunks: Optional[int]
         :param time: Time limit for running each task (in seconds).
@@ -116,9 +119,43 @@ class WorkflowBenchmark:
         :param rundir: If you would like for the files to be created/saved in a different directory.
         :type rundir: Optional[pathlib.Path]
 
+        :raises ValueError: If a task has no usable CPU or GPU work.
         :return: The path to the workflow benchmark JSON instance.
         :rtype: pathlib.Path
         """
+
+        # Scale scalar values across all timed tasks, and per-type values within each type.
+        task_max_runtimes = {}
+        for task in workflow.tasks.values():
+            if task.runtime is not None:
+                task_type = self._task_type(task)
+                task_max_runtimes[task_type] = max(task_max_runtimes.get(task_type, 0), task.runtime)
+        max_runtime = max(task_max_runtimes.values(), default=0)
+
+        # Validate all work before overwriting any source runtimes or creating files.
+        parameters = []
+        for task in workflow.tasks.values():
+            task_max_runtime = task_max_runtimes.get(self._task_type(task))
+            runtime_factor = task.runtime / max_runtime if task.runtime is not None and max_runtime else 1
+            type_factor = task.runtime / task_max_runtime if task.runtime is not None and task_max_runtime else 1
+            task_percent_cpu = self._task_value(percent_cpu, task) * (
+                type_factor if isinstance(percent_cpu, dict) else runtime_factor)
+            task_memory = int(mem * runtime_factor) if mem else None
+
+            if cpu_work is None:
+                # One CPU work unit per millisecond. Missing times cannot supply a default.
+                task_cpu_work = self._work_units(task.runtime, 1000)
+            else:
+                task_cpu_work = self._work_units(self._task_value(cpu_work, task),
+                                                 type_factor if isinstance(cpu_work, dict) else runtime_factor)
+            task_gpu_work = None
+            if gpu_work is not None:
+                task_gpu_work = self._work_units(self._task_value(gpu_work, task),
+                                                 type_factor if isinstance(gpu_work, dict) else runtime_factor)
+            if not task_cpu_work and not task_gpu_work:
+                raise ValueError(f"Cannot generate a benchmark for task '{task.task_id}' "
+                                 f"(runtime={task.runtime}). Supply positive cpu_work or gpu_work.")
+            parameters.append((task, task_percent_cpu, task_cpu_work, task_gpu_work, task_memory))
 
         self.workflow = workflow
         # the benchmark tasks (i.e., their commands) are part of the execution section
@@ -131,45 +168,11 @@ class WorkflowBenchmark:
         json_path = save_dir.joinpath(
             f"{self.workflow.name.lower()}-{self.num_tasks}").with_suffix(".json")
 
-        # tasks are grouped by category (or by name, as tasks often do not have a category)
-        task_max_runtimes = {}
-        for task in self.workflow.tasks.values():
-            task_type = self._task_type(task)
-            if task_type not in task_max_runtimes or task.runtime > task_max_runtimes[task_type]:
-                task_max_runtimes[task_type] = task.runtime
-        max_runtime = max(task_max_runtimes.values(), default=0)
-
-        # if no cpu_work is provided, use the maximum runtime of each task as a reference
-        if cpu_work is None:
-            cpu_work = {task_type: runtime * 1000 for task_type, runtime in task_max_runtimes.items()}
-            if not max_runtime:
-                self.logger.warning("The workflow tasks have no runtimes (e.g., the workflow instance has no "
-                                    "execution data): the benchmark tasks will not perform any CPU work "
-                                    "unless cpu_work is provided.")
-
         cores, lock = self._creating_lock_files(lock_files_folder)
 
-        for task in self.workflow.tasks.values():
-            # all runtimes are zero if the workflow has no execution data
-            runtime_factor = task.runtime / max_runtime if max_runtime else 1
-            task_max_runtime = task_max_runtimes[self._task_type(task)]
-            task_runtime_factor = task.runtime / task_max_runtime if task_max_runtime else 1
-            # scale argument parameters to achieve a runtime distribution
-            task_percent_cpu = self._task_value(percent_cpu, task) * task_runtime_factor if isinstance(percent_cpu, dict) else percent_cpu * runtime_factor
+        for task, task_percent_cpu, task_cpu_work, task_gpu_work, task_memory in parameters:
             task_cores = int(10 * task_percent_cpu)  # set number of cores to cpu threads in wfbench
-            task_percent_cpu = max(0.1, task_percent_cpu)  # set minimum to 0.1 which is equivalent to 1 thread in wfbench
-            task_percent_cpu = round(task_percent_cpu, 2)
-            if cpu_work is not None:
-                task_cpu_work = self._task_value(cpu_work, task) * task_runtime_factor if isinstance(cpu_work, dict) else cpu_work * runtime_factor
-                task_cpu_work = int(task_cpu_work)
-            else:
-                task_cpu_work = None
-            if gpu_work is not None:
-                task_gpu_work = self._task_value(gpu_work, task) * task_runtime_factor if isinstance(gpu_work, dict) else gpu_work * runtime_factor
-                task_gpu_work = int(task_gpu_work)
-            else:
-                task_gpu_work = None
-            task_memory = int(mem * runtime_factor) if mem else None
+            task_percent_cpu = round(max(0.1, task_percent_cpu), 2)
             self._set_argument_parameters(
                 task,
                 percent_cpu=task_percent_cpu,
@@ -287,6 +290,13 @@ class WorkflowBenchmark:
             input_files = [new_file_names.get(file_name, file_name) for file_name in input_files]
             return f"--input-files {input_files}"
         return argument
+
+    @staticmethod
+    def _work_units(amount: Optional[float], factor: float) -> Optional[int]:
+        """Keep a positive work request runnable even when scaling would round it down to zero."""
+        if amount is None or amount <= 0:
+            return None
+        return max(1, int(amount * factor))
 
     @staticmethod
     def _task_type(task: Task) -> str:
@@ -483,7 +493,7 @@ class WorkflowBenchmark:
             if self.workflow.workflow_id:
                 params.extend([f"--workflow_id {self.workflow.workflow_id}"])
 
-        # the benchmark has not been executed yet: clear the measured execution data of the task
+        # WfFormat requires a numeric runtime on the row that carries the benchmark command.
         task.runtime = 0
         task.avg_cpu = None
         task.bytes_read = None

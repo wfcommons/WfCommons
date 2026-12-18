@@ -42,7 +42,7 @@ class InstanceAnalyzer:
         """Create an object of the instance analyzer."""
         self.logger: Logger = logging.getLogger(__name__) if logger is None else logger
         self.instances: List[Instance] = []
-        self.tasks_summary: Dict[str, List:[Task]] = {}
+        self.tasks_summary: Dict[str, List[Task]] = {}
         self.instances_summary: Dict[str, Dict[str, Any]] = {}
 
     def append_instance(self, instance: Instance) -> None:
@@ -64,9 +64,12 @@ class InstanceAnalyzer:
 
     def build_summary(self,
                       tasks_list: List[str],
-                      include_raw_data: Optional[bool] = True) -> Dict[str, Dict[str, Any]]:
+                      include_raw_data: Optional[bool] = True,
+                      default_runtime: Optional[float] = None) -> Dict[str, Dict[str, Any]]:
         """
-        Analyzes appended instances and produce a summary of the analysis per task prefix.
+        Analyze the appended instances by task prefix. By default, tasks without
+        runtimes contribute only file sizes. If a prefix has no runtime samples, its runtime
+        bounds and distribution are None and its raw sample list is empty.
 
         .. code-block:: python
 
@@ -77,12 +80,22 @@ class InstanceAnalyzer:
         :type tasks_list: List[str]
         :param include_raw_data: Whether to include the raw data in the instance summary.
         :type include_raw_data: Optional[bool]
+        :param default_runtime: Seconds to use for each missing runtime in this
+            summary only. The original tasks are unchanged.
 
         :return: A summary of the analysis of instances in the form of a dictionary in which keys are task prefixes.
         :rtype: Dict[str, Dict[str, Any]]
         """
+        if default_runtime is not None:
+            if isinstance(default_runtime, bool) or not math.isfinite(default_runtime) or default_runtime < 0:
+                raise ValueError("The default runtime must be a finite, non-negative number of seconds.")
+            default_runtime = float(default_runtime)
+
         self.logger.debug(f'Building summary for {len(self.instances)} instances')
 
+        # Each call revisits every instance. Leave any previously returned summary intact.
+        self.tasks_summary = {}
+        self.instances_summary = {}
         tasks_list = sorted(list(tasks_list), key=len, reverse=True)  # had to sorted so it would get all cases
         # build tasks summary
         for instance in self.instances:
@@ -102,11 +115,16 @@ class InstanceAnalyzer:
         # build instances summary
         for task_name in self.tasks_summary:
             runtime_list: List[float] = []
+            used_default = False
             inputs_dict: Dict[str, Any] = {}
             outputs_dict: Dict[str, Any] = {}
 
             for task in self.tasks_summary[task_name]:
-                runtime_list.append(task.runtime)
+                if task.runtime is not None:
+                    runtime_list.append(task.runtime)
+                elif default_runtime is not None:
+                    runtime_list.append(default_runtime)
+                    used_default = True
 
                 # For each input_file and output_file, append the file size to the dictionary
                 for infile in task.input_files:
@@ -131,11 +149,18 @@ class InstanceAnalyzer:
             _best_fit_distribution_for_file(inputs_dict, include_raw_data)
             _best_fit_distribution_for_file(outputs_dict, include_raw_data)
 
+            runtime_min = min(runtime_list, default=None)
+            runtime_max = max(runtime_list, default=None)
+            # WfGen uses the minimum directly when there is no distribution.
+            # Keep a constant fallback fixed and preserve existing fits for measured data.
+            distribution = None
+            if runtime_list and (not used_default or runtime_min != runtime_max):
+                distribution = _json_format_distribution_fit(best_fit_distribution(runtime_list))
             self.instances_summary[task_name] = {
                 'runtime': {
-                    'min': min(runtime_list),
-                    'max': max(runtime_list),
-                    'distribution': _json_format_distribution_fit(best_fit_distribution(runtime_list))
+                    'min': runtime_min,
+                    'max': runtime_max,
+                    'distribution': distribution
                 },
                 'input': inputs_dict,
                 'output': outputs_dict
@@ -254,7 +279,7 @@ def _generate_fit_plots(el: Dict, title: str, xlabel: str, outfile: str, font_si
     :param logger: The logger where to log information/warning or errors.
     :type logger: Logger
     """
-    if not el['distribution']:
+    if not el['distribution'] or el['min'] == el['max']:
         return
 
     distribution = getattr(scipy.stats, el['distribution']['name'])
@@ -265,7 +290,7 @@ def _generate_fit_plots(el: Dict, title: str, xlabel: str, outfile: str, font_si
 
     raw_data = el['data']
     bins = math.ceil(len(raw_data) / 10)
-    normalized = (raw_data - numpy.min(raw_data)) / (numpy.max(raw_data) - numpy.min(raw_data)) if len(raw_data) > 1 else raw_data
+    normalized = (numpy.asarray(raw_data) - el['min']) / (el['max'] - el['min'])
     y, x = numpy.histogram(normalized, bins=bins, density=True)
 
     if font_size:

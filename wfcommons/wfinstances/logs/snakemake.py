@@ -277,9 +277,9 @@ class SnakemakeLogsParser(LogsParser):
                     self.last_task_end_time = t2
             else:
                 # e.g., a job that failed or did not complete
-                self.logger.warning(f"Job {idx} ({self.task_map[idx]}) has no start or end time: "
-                                    f"assuming a zero runtime.")
-                elapsed = 0.0
+                self.logger.warning(f"Cannot determine runtime for job {idx} ({self.task_map[idx]}) "
+                                    "without valid start and end times.")
+                elapsed = None
 
             input_files = [self.file_objects[path] for path in self.task_input_files[idx]]
             output_files = [self.file_objects[path] for path in self.task_output_files[idx]]

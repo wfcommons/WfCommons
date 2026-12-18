@@ -154,10 +154,23 @@ class TestInstanceWfFormat:
         original = _wfformat_example()
         del original["workflow"]["execution"]
         instance = _load(original, tmp_path)
-        assert len(instance.workflow.tasks) == 2
-        instance.workflow.generate_json()
-        assert "execution" not in instance.workflow.workflow_json["workflow"]
-        SchemaValidator().validate_instance(instance.workflow.workflow_json)
+        workflow = instance.workflow
+        assert len(workflow.tasks) == 2
+        assert all(task.runtime is None for task in workflow.tasks.values())
+        workflow.generate_json()
+        assert "execution" not in workflow.workflow_json["workflow"]
+        SchemaValidator().validate_instance(workflow.workflow_json)
+
+        # Loading a specification disables execution export until the caller enables it.
+        workflow.tasks["ID0000002"].runtime = 0.0
+        workflow.generate_json()
+        assert "execution" not in workflow.workflow_json["workflow"]
+        workflow.include_execution = True
+        output_path = tmp_path / "partial.json"
+        workflow.write_json(output_path)
+        restored = Instance(output_path).workflow
+        assert restored.tasks["ID0000001"].runtime is None
+        assert restored.tasks["ID0000002"].runtime == 0.0
 
     @pytest.mark.unit
     def test_minimal_instance(self, tmp_path: pathlib.Path) -> None:
@@ -192,9 +205,8 @@ class TestInstanceWfFormat:
         # The only recorded task is the second one in the specification.
         execution["tasks"] = [{"id": "ID0000002", "runtimeInSeconds": 0}]
         workflow = _load(original, tmp_path).workflow
-        assert workflow.tasks["ID0000001"].runtime == workflow.tasks["ID0000002"].runtime == 0
-        assert not workflow.tasks["ID0000001"].has_execution
-        assert workflow.tasks["ID0000002"].has_execution
+        assert workflow.tasks["ID0000001"].runtime is None
+        assert workflow.tasks["ID0000002"].runtime == 0
         assert workflow.tasks["ID0000001"].execution_as_dict() is None
         workflow.generate_json()
         assert workflow.workflow_json["workflow"]["execution"]["tasks"] == execution["tasks"]
@@ -219,7 +231,8 @@ class TestInstanceWfFormat:
         workflow.generate_json()
         execution = workflow.workflow_json["workflow"]["execution"]
         assert [row["id"] for row in execution["tasks"]] == ["ID0000002"]
-        assert execution["metrics"]["sumTaskRuntimesInSeconds"] == 2.5
+        assert execution["metrics"] == {"sumTaskRuntimesInSeconds": 2.5, "totalNumBytesRead": 512,
+                                        "totalNumBytesWritten": 128}
         SchemaValidator().validate_instance(workflow.workflow_json)
 
     @pytest.mark.unit

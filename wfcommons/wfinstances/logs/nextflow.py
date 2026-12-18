@@ -140,37 +140,39 @@ class NextflowLogsParser(LogsParser):
         return None
 
     def _load_nextflow_trace(self, trace_file: pathlib.Path,
-                             timezone: Optional[tzinfo] = None) -> dict[str, tuple[str, str]]:
+                             timezone: Optional[tzinfo] = None) -> dict[str, tuple[str, Optional[str]]]:
         """
         Parse a Nextflow execution trace file (whose timestamps are in the given timezone, if any).
-        Returns dict of task_name -> (start_iso, end_iso).
+        Returns dict of task_name -> (start_iso, end_iso), with no end time for an unknown duration.
         """
         times = {}
         with open(trace_file, newline='') as f:
             reader = csv.DictReader(f, delimiter='\t')
             for row in reader:
                 name = row['name'].strip()
-                submit_str = row['submit'].strip()
-                duration_str = row['duration'].strip()
-                if not submit_str or not duration_str:
+                submit_str = (row.get('submit') or '').strip()
+                duration_str = (row.get('duration') or '').strip()
+                if not submit_str:
                     continue
                 try:
                     start = datetime.strptime(submit_str, '%Y-%m-%d %H:%M:%S.%f').replace(tzinfo=timezone)
                     duration_sec = self._parse_duration(duration_str)
-                    end = start + timedelta(seconds=duration_sec)
-                    # Store as ISO strings to match _time_diff expectations
-                    times[name] = (start.isoformat(), end.isoformat())
-                except Exception:
+                    end = start + timedelta(seconds=duration_sec) if duration_sec is not None else None
+                    times[name] = (start.isoformat(), end.isoformat() if end is not None else None)
+                except (ValueError, OverflowError):
                     continue
         return times
 
     @staticmethod
-    def _parse_duration(duration_str: str) -> float:
-        """Parse Nextflow duration strings like '2m 40s', '519ms', '1h 3m 2s', '1d 2h 3m'."""
+    def _parse_duration(duration_str: str) -> Optional[float]:
+        """Parse a Nextflow duration like '2m 40s' or '519ms', returning None if unavailable."""
         import re
         total = 0.0
         # 'ms' must be matched before 'm' (otherwise '519ms' would be read as 519 minutes)
-        for value, unit in re.findall(r'(\d+(?:\.\d+)?)\s*(ms|d|h|m|s)', duration_str):
+        component = r'(\d+(?:\.\d+)?)\s*(ms|d|h|m|s)'
+        if not re.fullmatch(rf'(?:{component}\s*)+', duration_str.strip()):
+            return None
+        for value, unit in re.findall(component, duration_str):
             value = float(value)
             if unit == 'd':
                 total += value * 86400

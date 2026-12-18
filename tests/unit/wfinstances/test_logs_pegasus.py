@@ -167,7 +167,24 @@ class TestPegasusLogsParser:
         spec = {t["id"]: t for t in workflow.workflow_json["workflow"]["specification"]["tasks"]}
         assert spec["preprocess_ID0000001"]["parents"] == ["stage_in_local_local_0_0"]
         tasks = {t["id"]: t for t in workflow.workflow_json["workflow"]["execution"]["tasks"]}
-        assert tasks["stage_in_local_local_0_0"]["coreCount"] == 1
+        stage_in = workflow.tasks["stage_in_local_local_0_0"]
+        assert stage_in.cores == 1 and stage_in.runtime is None
+        assert stage_in.task_id not in tasks
+
+    @pytest.mark.unit
+    def test_missing_mainjob_duration(self, tmp_path: pathlib.Path, monkeypatch) -> None:
+        _write_submit_dir(tmp_path / "submit")
+        record = tmp_path / "submit/00/00/preprocess_ID0000001.out.000"
+        record.write_text(record.read_text().replace("    duration: 60.0\n", ""))
+        monkeypatch.chdir(tmp_path)
+        workflow = PegasusLogsParser(tmp_path / "submit").build_workflow()
+        workflow.generate_json()
+
+        preprocess = workflow.tasks["preprocess_ID0000001"]
+        assert preprocess.runtime is None and preprocess.avg_cpu is None
+        assert preprocess.start_time == "2023-11-05T14:46:30.200000-08:00"
+        rows = workflow.workflow_json["workflow"]["execution"]["tasks"]
+        assert [(t["id"], t["runtimeInSeconds"]) for t in rows] == [("analyze_ID0000002", 0.0)]
 
     @pytest.mark.unit
     def test_invalid_kickstart_record(self, tmp_path: pathlib.Path, monkeypatch) -> None:

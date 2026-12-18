@@ -50,10 +50,25 @@ class TestNextflowLogsParser:
         ("1d 2h 3m 4s", 93784.0),
         ("4.5s", 4.5),
         ("1m 1ms", 60.001),
-        ("-", 0.0),
+        ("0ms", 0.0),
     ])
     def test_parse_duration(self, duration: str, seconds: float) -> None:
         assert NextflowLogsParser._parse_duration(duration) == pytest.approx(seconds)
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("duration", ["-", "", "1m invalid"])
+    def test_unavailable_duration(self, tmp_path: pathlib.Path, duration: str) -> None:
+        _write_nextflow_run(tmp_path)
+        trace = tmp_path / "execution_trace.txt"
+        trace.write_text(trace.read_text().replace("519ms", duration).replace("1d 2h 3m 4s", "0ms"))
+        workflow = NextflowLogsParser(tmp_path, nextflow_version="24.10.4").build_workflow("nextflow-test")
+        workflow.generate_json()
+        first, second = "NFCORE:MAP_IDS__1__ID0000001", "NFCORE:CAT__2__ID0000002"
+        assert workflow.has_edge(first, second)
+        assert workflow.tasks[first].runtime is None
+        assert workflow.tasks[first].start_time == "2025-03-01T10:00:01.100000+01:00"
+        tasks = workflow.workflow_json["workflow"]["execution"]["tasks"]
+        assert [(t["id"], t["runtimeInSeconds"]) for t in tasks] == [(second, 0.0)]
 
     @pytest.mark.unit
     def test_build_workflow(self, tmp_path: pathlib.Path) -> None:
