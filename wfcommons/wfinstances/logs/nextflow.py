@@ -158,7 +158,8 @@ class NextflowLogsParser(LogsParser):
                     start = datetime.strptime(submit_str, '%Y-%m-%d %H:%M:%S.%f').replace(tzinfo=timezone)
                     duration_sec = self._parse_duration(duration_str)
                     end = start + timedelta(seconds=duration_sec) if duration_sec is not None else None
-                    times[name] = (start.isoformat(), end.isoformat() if end is not None else None)
+                    if end is not None or name not in times:
+                        times[name] = (start.isoformat(), end.isoformat() if end is not None else None)
                 except (ValueError, OverflowError):
                     continue
         return times
