@@ -224,7 +224,9 @@ class Workflow(nx.DiGraph):
         for node in self.nodes:
             task: Task = self.nodes[node]["task"]
             task_spec = task.specification_as_dict()
-            execution_tasks.append(task.execution_as_dict())
+            task_execution = task.execution_as_dict()
+            if task_execution is not None:
+                execution_tasks.append(task_execution)
 
             # manage task dependencies
             if task.task_id in tasks_dependencies:
@@ -249,7 +251,11 @@ class Workflow(nx.DiGraph):
                     self.logger.warning(f"File '{file.file_id}' has different sizes ({files[file.file_id].size} "
                                         f"and {file.size}): keeping the first one.")
 
-        if workflow_machines and self.include_execution:
+        # With planned tasks but no runtimes, write a specification-only instance.
+        # Keep the existing empty workflow template when there are no tasks at all.
+        if self.include_execution and specification_tasks and not execution_tasks:
+            del workflow_json["workflow"]["execution"]
+        elif workflow_machines and self.include_execution:
             workflow_json["workflow"]["execution"]["machines"] = workflow_machines
 
         if files:

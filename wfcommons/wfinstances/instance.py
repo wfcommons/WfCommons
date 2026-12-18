@@ -163,7 +163,7 @@ class Instance:
             self.workflow.add_task(Task(
                 name=task['name'],
                 task_id=task['id'],
-                runtime=t.get('runtimeInSeconds', 0),
+                runtime=t.get('runtimeInSeconds'),
                 category=t.get('category', task.get('category', None)),
                 input_files=input_files,
                 output_files=output_files,
