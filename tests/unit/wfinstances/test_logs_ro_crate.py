@@ -118,4 +118,28 @@ class TestROCrateLogsParser:
         workflow = ROCrateLogsParser(tmp_path, wms_name="Streamflow").build_workflow("crate-test")
         workflow.generate_json()
         assert workflow.makespan == 0.0
-        assert all(t["runtimeInSeconds"] == 0.0 for t in workflow.workflow_json["workflow"]["execution"]["tasks"])
+        assert len(workflow.tasks) == 4
+        assert all(t.runtime is None for t in workflow.tasks.values())
+        assert "execution" not in workflow.workflow_json["workflow"]
+
+    @pytest.mark.unit
+    def test_partial_timestamps(self, tmp_path: pathlib.Path) -> None:
+        _write_crate(tmp_path)
+        metadata = tmp_path / "ro-crate-metadata.json"
+        crate = json.loads(metadata.read_text())
+        steps = {item["@id"]: item for item in crate["@graph"]}
+        del steps["#step-1"]["endTime"]
+        steps["#step-2"]["endTime"] = "invalid"
+        steps["#step-3"]["endTime"] = steps["#step-3"]["startTime"]
+        metadata.write_text(json.dumps(crate))
+
+        workflow = StreamflowLogsParser(tmp_path, streamflow_version="0.2.0").build_workflow("crate-test")
+        workflow.generate_json()
+        assert workflow.makespan == 300.0
+        assert workflow.tasks["main.cwl#blast_ID0000002"].start_time == "2025-03-01T10:01:02+00:00"
+        assert workflow.tasks["main.cwl#blast_ID0000002"].runtime is None
+        assert workflow.tasks["main.cwl#blast_ID0000003"].runtime is None
+        tasks = workflow.workflow_json["workflow"]["execution"]["tasks"]
+        assert {t["id"]: t["runtimeInSeconds"] for t in tasks} == {
+            "main.cwl#split__chr1__sample_1__ID0000001": 60.0, "main.cwl#cat_ID0000004": 0.0
+        }

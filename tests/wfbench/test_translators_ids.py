@@ -25,7 +25,7 @@ import types
 import pytest
 import yaml
 
-from wfcommons import BlastRecipe
+from wfcommons import BlastRecipe, Instance
 from wfcommons.common import File, Task, Workflow
 from wfcommons.wfbench import WorkflowBenchmark
 from wfcommons.wfbench import AirflowTranslator, BashTranslator, CWLTranslator, DaskTranslator, \
@@ -151,6 +151,54 @@ class TestWorkflowBenchmark:
             # requested resources are set by the benchmark
             assert task["coreCount"] >= 1
             assert task["memoryInBytes"] > 1024
+
+    @pytest.mark.unit
+    def test_loaded_specification_only(self, tmp_path) -> None:
+        source = tmp_path / "input.json"
+        workflow = _build_workflow(["t1", "t2"], ["a", "b"], [(0, 1)], runtimes=[None, None])
+        workflow.write_json(source)
+        loaded = Instance(source).workflow
+        assert not loaded.include_execution
+
+        benchmark = WorkflowBenchmark(recipe=BlastRecipe, num_tasks=2)
+        path = benchmark.create_benchmark_from_synthetic_workflow(tmp_path / "benchmark", loaded,
+                                                                  gpu_work={"a": 25, "b": 50})
+        # Reloading through a translator also checks that the command rows survived serialization.
+        tasks = BashTranslator(path).tasks
+        assert "--gpu-work 25" in tasks["t1"].args and "--gpu-work 50" in tasks["t2"].args
+        assert all(t.runtime == 0 and t.program == "wfbench" for t in tasks.values())
+        assert not any(arg.startswith("--cpu-work") for t in tasks.values() for arg in t.args)
+
+    @pytest.mark.unit
+    def test_partial_runtimes(self, tmp_path) -> None:
+        source = tmp_path / "partial.json"
+        workflow = _build_workflow(["missing", "zero", "tiny", "half", "full"], ["a", "a", "a", "a", "b"], [],
+                                   runtimes=[None, 0.0, 0.000001, 5.0, 10.0])
+        workflow.write_json(source)
+        _, data = _create_benchmark(tmp_path, Instance(source).workflow, cpu_work=100, gpu_work={"a": 40, "b": 80},
+                                    percent_cpu=0.6, mem=100)
+        args = _arguments(data)
+        # Use explicit settings unscaled for an untimed task even if others of its type have runtimes.
+        assert {"--cpu-work 100", "--gpu-work 40", "--percent-cpu 0.6", "--mem 100"} <= set(args["missing"])
+        # A known zero or tiny duration must still yield a runnable command.
+        for task_id in ("zero", "tiny"):
+            assert {"--cpu-work 1", "--gpu-work 1"} <= set(args[task_id])
+        # Scalar parameters scale globally, per-type parameters scale within the type.
+        assert {"--cpu-work 50", "--gpu-work 40", "--percent-cpu 0.3", "--mem 50"} <= set(args["half"])
+        assert {"--cpu-work 100", "--gpu-work 80"} <= set(args["full"])
+
+    @pytest.mark.unit
+    def test_missing_runtime_with_automatic_work(self, tmp_path) -> None:
+        workflow = _build_workflow(["t1", "t2"], ["a", "a"], [(0, 1)], runtimes=[2.5, None])
+        with pytest.raises(ValueError, match="t2.*cpu_work.*gpu_work"):
+            _create_benchmark(tmp_path, workflow, cpu_work=None)
+        # Retrying with GPU work should still use the original runtime for the timed task.
+        assert workflow.tasks["t1"].runtime == 2.5
+        _, data = _create_benchmark(tmp_path, workflow, cpu_work=None, gpu_work=20)
+        args = _arguments(data)
+        assert "--cpu-work 2500" in args["t1"]
+        assert "--gpu-work 20" in args["t2"]
+        assert not any(arg.startswith("--cpu-work") for arg in args["t2"])
 
     @pytest.mark.unit
     def test_values_per_task_name(self, tmp_path, monkeypatch) -> None:

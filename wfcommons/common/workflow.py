@@ -68,8 +68,8 @@ class Workflow(nx.DiGraph):
     :type author_country: Optional[str]
     :param created_at: Instance creation timestamp in the ISO 8601 format (defaults to now).
     :type created_at: Optional[str]
-    :param include_execution: Whether the JSON instance includes the execution section
-                              (a WfFormat instance with only a specification is valid).
+    :param include_execution: Whether to export task execution records. A nonempty workflow
+                              with no known task runtimes is always written as a specification only.
     :type include_execution: Optional[bool]
     :param logger: The logger where to log information/warning or errors.
     :type logger: Optional[Logger]
@@ -224,7 +224,9 @@ class Workflow(nx.DiGraph):
         for node in self.nodes:
             task: Task = self.nodes[node]["task"]
             task_spec = task.specification_as_dict()
-            execution_tasks.append(task.execution_as_dict())
+            task_execution = task.execution_as_dict()
+            if task_execution is not None:
+                execution_tasks.append(task_execution)
 
             # manage task dependencies
             if task.task_id in tasks_dependencies:
@@ -249,7 +251,11 @@ class Workflow(nx.DiGraph):
                     self.logger.warning(f"File '{file.file_id}' has different sizes ({files[file.file_id].size} "
                                         f"and {file.size}): keeping the first one.")
 
-        if workflow_machines and self.include_execution:
+        # With planned tasks but no runtimes, write a specification-only instance.
+        # Keep the existing empty workflow template when there are no tasks at all.
+        if self.include_execution and specification_tasks and not execution_tasks:
+            del workflow_json["workflow"]["execution"]
+        elif workflow_machines and self.include_execution:
             workflow_json["workflow"]["execution"]["machines"] = workflow_machines
 
         if files:
@@ -308,7 +314,8 @@ class Workflow(nx.DiGraph):
         if "execution" in workflow_json["workflow"]:
             execution_tasks = workflow_json["workflow"]["execution"]["tasks"]
 
-            total_runtime_in_seconds = sum(task.get("runtimeInSeconds", 0) for task in execution_tasks)
+            total_runtime_in_seconds = sum(task["runtimeInSeconds"] for task in execution_tasks
+                                           if "runtimeInSeconds" in task)
             if total_runtime_in_seconds > 0:
                 execution_metrics["sumTaskRuntimesInSeconds"] = total_runtime_in_seconds
 
@@ -339,7 +346,7 @@ class Workflow(nx.DiGraph):
 
     def read_dot(self, dot_file_path: Optional[pathlib.Path] = None) -> None:
         """
-        Read a dot file of the workflow instance.
+        Read the workflow structure from a DOT file. Task runtimes are unknown.
 
         :param dot_file_path: DOT input file name.
         :type dot_file_path: Optional[pathlib.Path]
@@ -364,7 +371,7 @@ class Workflow(nx.DiGraph):
         tasks_map = {}
         for node in graph.nodes(data=True):
             task_id = f"{node[1]['label']}_ID{node[0]}"
-            self.add_task(Task(name=node[1]['label'], task_id=task_id, runtime=0))
+            self.add_task(Task(name=node[1]['label'], task_id=task_id))
             tasks_map[node[0]] = task_id
 
         for edge in graph.edges:

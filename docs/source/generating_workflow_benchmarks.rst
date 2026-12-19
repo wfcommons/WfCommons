@@ -91,6 +91,19 @@ This is useful when you want to generate a benchmark with a specific structure
 or when you want benchmarks with the more detailed structure provided by
 WfChef workflow generation.
 
+When converting a workflow with incomplete timing data, supply positive
+:code:`cpu_work` or :code:`gpu_work` for each untimed task. WfBench uses the
+specified settings unscaled for these tasks and excludes them from the
+runtime maxima. For timed tasks, scaling a positive work request down to
+less than one unit yields one unit. If you omit :code:`cpu_work`, WfBench
+can infer it only from a positive runtime. A task with no usable CPU or GPU
+work causes generation to fail before the workflow is modified.
+
+Conversion modifies the supplied workflow in place. WfBench writes a zero
+runtime for each generated command because WfFormat 1.6 requires a number
+in the execution record that holds the command. These zeros are placeholders
+for a benchmark that has yet to run.
+
 Translating Specifications into Benchmark Code
 ----------------------------------------------
 

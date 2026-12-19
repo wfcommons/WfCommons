@@ -61,6 +61,28 @@ of methods for interacting with the workflow instance, including:
     (specifically WfChef) for :ref:`generating-workflows-recipe-label`, they
     can also be used in a standalone manner.
 
+Missing task runtimes
++++++++++++++++++++++
+
+.. versionchanged:: 1.7
+
+    :code:`Task.runtime` now defaults to :code:`None`. Loading a task with
+    no execution record also sets its runtime to :code:`None`. Earlier
+    versions supplied zero in this case.
+
+An explicit zero is a valid runtime. Check for :code:`None` before doing
+arithmetic so that zero values count as observations::
+
+    tasks = instance.workflow.tasks.values()
+    runtimes = [task.runtime for task in tasks if task.runtime is not None]
+    mean_runtime = sum(runtimes) / len(runtimes) if runtimes else None
+
+Changing a task's runtime to :code:`None` removes its execution record from
+the next JSON export. The task, its files and its dependencies remain in the
+specification. To export newly recorded runtimes after loading a
+specification-only file, set :code:`instance.workflow.include_execution = True`
+and supply the workflow start time and makespan.
+
 Parsing Workflow Execution Logs
 -------------------------------
 
@@ -77,6 +99,14 @@ provides a
 method that returns a :class:`~wfcommons.common.workflow.Workflow` object,
 which can then be written to a WfFormat JSON file with
 :meth:`~wfcommons.common.workflow.Workflow.write_json`.
+
+If a log identifies a task but lacks enough information to determine its
+duration, the parser keeps the task with :code:`runtime=None`. For example,
+a Snakemake job with only a start time still appears in the workflow graph.
+WfFormat 1.6 requires a numeric runtime in each task execution record. Other
+details of an untimed task, such as its start time or command, can therefore
+be available in memory but disappear on export. If no task has a runtime,
+the writer omits the entire execution section, including the workflow makespan.
 
 Supported log parsers
 +++++++++++++++++++++
@@ -321,6 +351,16 @@ workflow): ::
         },
         ...
     }
+
+By default, the analyzer skips missing runtimes when fitting distributions
+and still uses the task's input and output file sizes. If a task type has no
+recorded runtimes, its runtime summary has :code:`None` for :code:`min`,
+:code:`max` and :code:`distribution`, and an empty :code:`data` list when raw
+data are requested.
+
+Passing :code:`default_runtime=2.5` to :code:`build_summary` substitutes 2.5
+seconds for each missing runtime in that summary only. The tasks keep their
+original values.
 
 Workflow analysis summaries are used by WfChef to develop
 :ref:`workflow-recipe-label`, which in turn are used to :ref:`generate
