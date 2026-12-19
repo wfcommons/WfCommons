@@ -48,11 +48,12 @@ RUN echo "use ROLE: CentralManager" >> /etc/condor/config.d/00-minicondor-master
     echo "CONDOR_HOST = localhost" >> /etc/condor/config.d/00-minicondor-master && \
     echo "SEC_DEFAULT_AUTHENTICATION = OPTIONAL" >> /etc/condor/config.d/00-minicondor-master && \
     echo "SEC_DEFAULT_AUTHENTICATION_METHODS = CLAIMTOBE" >> /etc/condor/config.d/00-minicondor-master && \
-    echo "SCHEDD_INTERVAL = 5" >> /etc/condor/config.d/00-minicondor-master && \
-    echo "NEGOTIATOR_INTERVAL = 2" >> /etc/condor/config.d/00-minicondor-master && \
-    echo "NEGOTIATOR_CYCLE_DELAY = 5" >> /etc/condor/config.d/00-minicondor-master && \
-    echo "STARTER_UPDATE_INTERVAL = 5" >> /etc/condor/config.d/00-minicondor-master && \
-    echo "SHADOW_QUEUE_UPDATE_INTERVAL = 10" >> /etc/condor/config.d/00-minicondor-master && \
+    echo "SCHEDD_INTERVAL = 1" >> /etc/condor/config.d/00-minicondor-master && \
+    echo "DAGMAN_USER_LOG_SCAN_INTERVAL = 1" >> /etc/condor/config.d/00-minicondor-master && \
+    echo "NEGOTIATOR_INTERVAL = 1" >> /etc/condor/config.d/00-minicondor-master && \
+    echo "NEGOTIATOR_CYCLE_DELAY = 1" >> /etc/condor/config.d/00-minicondor-master && \
+    echo "STARTER_UPDATE_INTERVAL = 1" >> /etc/condor/config.d/00-minicondor-master && \
+    echo "SHADOW_QUEUE_UPDATE_INTERVAL = 1" >> /etc/condor/config.d/00-minicondor-master && \
     echo "UPDATE_INTERVAL = 5" >> /etc/condor/config.d/00-minicondor-master && \
     echo "RUNBENCHMARKS = 0" >> /etc/condor/config.d/00-minicondor-master && \
     echo "HOSTALLOW_READ = *" >> /etc/condor/config.d/00-minicondor-master && \
