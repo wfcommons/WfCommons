@@ -30,6 +30,7 @@ from wfcommons.common import Workflow, Task
 from wfcommons.wfbench import WorkflowBenchmark
 from wfcommons.wfbench import DaskTranslator
 from wfcommons.wfbench import ParslTranslator
+from wfcommons.wfbench import PyCompssTranslator
 from wfcommons.wfbench import NextflowTranslator
 from wfcommons.wfbench import AirflowTranslator
 from wfcommons.wfbench import BashTranslator
@@ -138,6 +139,7 @@ def _additional_setup_swiftt(container):
 additional_setup_methods = {
     "dask": noop,
     "parsl": noop,
+    "pycompss": noop,
     "nextflow": noop,
     "airflow": noop,
     "bash": noop,
@@ -167,6 +169,17 @@ def run_workflow_parsl(container, num_tasks, str_dirpath):
     output = output.decode("utf-8", errors="replace")
     assert exit_code == 0, output
     assert f"Workflow completed successfully: {num_tasks} tasks" in output, output
+
+def run_workflow_pycompss(container, num_tasks, str_dirpath):
+    # A login shell loads /etc/profile.d/compss.sh. Keep the job logs in the mounted directory.
+    exit_code, output = container.exec_run(
+        cmd=["bash", "-lc",
+             'export WFBENCH_BIN="$PWD/bin" WFBENCH_DATA="$PWD/data" && '
+             'exec runcompss --lang=python --cpu_affinity=disabled --summary --log_dir="$PWD" pycompss_workflow.py'],
+        user="wfcommons", stdout=True, stderr=True)
+    output = output.decode("utf-8", errors="replace")
+    assert exit_code == 0, output
+    assert re.search(rf"Total executed tasks: {num_tasks}\b", output), output
 
 def run_workflow_nextflow(container, num_tasks, str_dirpath):
     # Run the workflow!
@@ -301,6 +314,7 @@ def run_workflow_swiftt(container, num_tasks, str_dirpath):
 run_workflow_methods = {
     "dask": run_workflow_dask,
     "parsl": run_workflow_parsl,
+    "pycompss": run_workflow_pycompss,
     "nextflow": run_workflow_nextflow,
     "airflow": run_workflow_airflow,
     "bash": run_workflow_bash,
@@ -316,6 +330,7 @@ run_workflow_methods = {
 translator_classes = {
     "dask": DaskTranslator,
     "parsl": ParslTranslator,
+    "pycompss": PyCompssTranslator,
     "nextflow": NextflowTranslator,
     "airflow": AirflowTranslator,
     "bash": BashTranslator,
@@ -337,6 +352,7 @@ class TestTranslators:
           "swiftt",
           "dask",
           "parsl",
+          "pycompss",
           "nextflow",
           "airflow",
           "bash",
